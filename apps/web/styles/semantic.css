@@ -1,0 +1,26 @@
+:root {
+  --background: 253 252 252;
+  --foreground: 0 0 0;
+  --surface: 255 255 255;
+  --surface-subtle: 245 243 241;
+  --border: 229 229 229;
+  --muted: 245 243 241;
+  --muted-foreground: 119 113 105;
+  --tertiary-foreground: 165 159 151;
+  --accent: 0 0 0;
+  --accent-foreground: 253 252 252;
+  --success: 20 122 83;
+  --warning: 169 99 0;
+  --danger: 180 35 24;
+  --info: 4 71 255;
+
+  --radius-control: 4px;
+  --radius-badge: 9999px;
+  --radius-card: 16px;
+  --radius-panel: 20px;
+  --radius-button: 9999px;
+
+  --shadow-card: rgba(0, 0, 0, 0.4) 0px 0px 1px 0px, rgba(0, 0, 0, 0.04) 0px 2px 4px 0px;
+  --shadow-control: rgba(0, 0, 0, 0.075) 0px 0px 0px 0.5px inset;
+  --shadow-panel: rgba(0, 0, 0, 0.06) 0px 0px 0px 1px, rgba(0, 0, 0, 0.04) 0px 1px 2px 0px;
+}

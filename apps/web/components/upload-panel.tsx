@@ -1,0 +1,79 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { FileUp, Loader2, UploadCloud } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { uploadDeck } from "@/lib/api";
+
+type UploadState = "idle" | "ready" | "uploading" | "complete" | "error";
+
+export function UploadPanel({ onUploaded }: { onUploaded?: () => void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [state, setState] = useState<UploadState>("idle");
+  const [message, setMessage] = useState("Drop a proposal deck or choose a file");
+
+  async function upload() {
+    if (!file) return;
+    setState("uploading");
+    setMessage("Uploading and cataloging deck");
+    try {
+      const data = await uploadDeck(file);
+      setState("complete");
+      setMessage(`Cataloged ${data.slides?.length ?? 0} slide records`);
+      onUploaded?.();
+    } catch (error) {
+      setState("error");
+      setMessage(error instanceof Error ? error.message : "Upload failed");
+    }
+  }
+
+  return (
+    <div>
+      <input
+        ref={inputRef}
+        type="file"
+        className="hidden"
+        accept=".pptx,.pdf,.docx,.xlsx"
+        onChange={(event) => {
+          const selectedFile = event.target.files?.[0] ?? null;
+          setFile(selectedFile);
+          setState(selectedFile ? "ready" : "idle");
+          setMessage(selectedFile ? selectedFile.name : "Drop a proposal deck or choose a file");
+        }}
+      />
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          const droppedFile = event.dataTransfer.files[0] ?? null;
+          setFile(droppedFile);
+          setState(droppedFile ? "ready" : "idle");
+          setMessage(droppedFile ? droppedFile.name : "Drop a proposal deck or choose a file");
+        }}
+        className="flex min-h-64 w-full flex-col items-center justify-center border border-dashed border-border bg-surface px-6 text-center transition hover:border-foreground/30 hover:bg-muted"
+      >
+        <div className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground shadow-control">
+          <FileUp className="h-5 w-5" />
+        </div>
+        <div className="mt-4 text-base font-semibold text-foreground">{message}</div>
+        <div className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+          PPTX files are parsed into slide-level records. PDF, DOCX, and XLSX files are stored for
+          the RFP and source-file pipeline.
+        </div>
+      </button>
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="text-sm text-muted-foreground">
+          {file ? `${file.name} / ${(file.size / 1024 / 1024).toFixed(2)} MB` : "Supported: PPTX, PDF, DOCX, XLSX"}
+        </div>
+        <Button onClick={upload} variant="primary" disabled={!file || state === "uploading"}>
+          {state === "uploading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
+          Catalog deck
+        </Button>
+      </div>
+    </div>
+  );
+}

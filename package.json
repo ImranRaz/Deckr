@@ -1,0 +1,20 @@
+{
+  "name": "deckr",
+  "private": true,
+  "version": "0.1.0",
+  "description": "DECKR premium proposal intelligence and PowerPoint composition platform",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace apps/web",
+    "build": "npm run build --workspace apps/web",
+    "lint": "npm run lint --workspace apps/web",
+    "typecheck": "npm run typecheck --workspace apps/web",
+    "api:dev": "uvicorn app.main:app --app-dir apps/api --reload --host 127.0.0.1 --port 8000"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
