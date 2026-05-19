@@ -25,7 +25,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
-  SidebarTrigger,
   useSidebar
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
@@ -62,12 +61,14 @@ export function AppSidebar() {
       <SidebarHeader>
         <Link
           href="/"
-          className="flex min-w-0 items-center overflow-hidden rounded-md transition-colors hover:bg-muted/60"
+          className={cn(
+            "flex min-w-0 items-center overflow-hidden rounded-md transition-colors hover:bg-muted/60",
+            expanded ? null : "mx-auto"
+          )}
           aria-label="DECKR home"
         >
           <BrandLogo expanded={expanded} />
         </Link>
-        <SidebarTrigger />
       </SidebarHeader>
 
       <SidebarContent>
@@ -154,7 +155,7 @@ export function MobileNav() {
             className={cn(
               "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
               active
-                ? "bg-foreground text-background"
+                ? "bg-muted text-foreground ring-1 ring-border"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
             )}
           >

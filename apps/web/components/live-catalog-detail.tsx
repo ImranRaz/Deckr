@@ -103,9 +103,7 @@ export function LiveCatalogDetail({ deckId }: { deckId: string }) {
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {slides.map((asset) => (
-          <Link key={asset.id} href={`/catalog/${asset.id}`}>
-            <SlideCard asset={asset} />
-          </Link>
+          <SlideCard key={asset.id} asset={asset} />
         ))}
       </div>
     </div>

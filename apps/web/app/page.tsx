@@ -2,8 +2,9 @@ import Link from "next/link";
 import { Boxes, UploadCloud } from "lucide-react";
 
 import { LiveHomeDashboard } from "@/components/live-home-dashboard";
-import { PageHeader } from "@/components/page-header";
+import { PageHeader, pageContentClass } from "@/components/page-header";
 import { buttonStyles } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export default function HomePage() {
   return (
@@ -14,18 +15,18 @@ export default function HomePage() {
         description="Browse reusable slides, track active pursuits, and assemble proposal shells from governed assets."
         actions={
           <>
-            <Link href="/uploads" className={buttonStyles({ variant: "secondary" })}>
-              <UploadCloud className="h-4 w-4" />
+            <Link href="/uploads" className={buttonStyles({ variant: "secondary", size: "sm" })}>
+              <UploadCloud className="h-3.5 w-3.5" />
               Upload deck
             </Link>
-            <Link href="/catalog" className={buttonStyles({ variant: "primary" })}>
-              <Boxes className="h-4 w-4" />
+            <Link href="/catalog" className={buttonStyles({ variant: "primary", size: "sm" })}>
+              <Boxes className="h-3.5 w-3.5" />
               Browse catalog
             </Link>
           </>
         }
       />
-      <div className="space-y-6 p-5 sm:p-6">
+      <div className={cn("space-y-5", pageContentClass)}>
         <LiveHomeDashboard />
       </div>
     </div>

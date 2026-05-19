@@ -602,6 +602,8 @@ class CatalogService:
         if query.approval_status:
             approval_status = getattr(query.approval_status, "value", query.approval_status)
             filters.append(SlideAsset.approval_status == approval_status)
+        if not query.include_hidden:
+            filters.append(SlideAsset.hidden_from_gallery.is_(False))
         return filters
 
     @staticmethod

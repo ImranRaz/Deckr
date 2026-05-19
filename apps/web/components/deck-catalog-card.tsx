@@ -67,7 +67,7 @@ export function DeckCatalogCard({
 
   const content = (
     <>
-      <StackedThumbnails paths={thumbnails} slideCount={catalog.slideCount} gallerySize={gallerySize} />
+      <DeckStackedThumbnails paths={thumbnails} slideCount={catalog.slideCount} gallerySize={gallerySize} />
       <div className={deckCardContentSpacing(gallerySize)}>
         <div
           className={cn(
@@ -148,7 +148,7 @@ export function DeckCatalogCard({
   );
 }
 
-function StackedThumbnails({
+export function DeckStackedThumbnails({
   paths,
   slideCount,
   gallerySize

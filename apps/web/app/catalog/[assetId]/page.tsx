@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 import { LiveAssetDetail } from "@/components/live-asset-detail";
-import { PageHeader } from "@/components/page-header";
+import { PageHeader, pageContentClass } from "@/components/page-header";
 import { buttonStyles } from "@/components/ui/button";
 
 export default async function AssetDetailPage({
@@ -19,13 +19,13 @@ export default async function AssetDetailPage({
         title="Slide asset"
         description="Live catalog asset details and extracted metadata."
         actions={
-          <Link href="/catalog" className={buttonStyles({ variant: "secondary" })}>
-            <ArrowLeft className="h-4 w-4" />
+          <Link href="/catalog" className={buttonStyles({ variant: "secondary", size: "sm" })}>
+            <ArrowLeft className="h-3.5 w-3.5" />
             Catalog
           </Link>
         }
       />
-      <div className="p-5 sm:p-6">
+      <div className={pageContentClass}>
         <LiveAssetDetail assetId={assetId} />
       </div>
     </div>

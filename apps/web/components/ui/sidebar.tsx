@@ -113,6 +113,7 @@ export function SidebarProvider({
           {
             "--sidebar-width": "16rem",
             "--sidebar-width-icon": "4.5rem",
+            "--shell-header-height": "3rem",
             ...style
           } as CSSProperties
         }
@@ -154,15 +155,44 @@ export function SidebarInset({ className, ...props }: HTMLAttributes<HTMLDivElem
 }
 
 export function SidebarHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("relative flex h-16 shrink-0 items-center border-b border-border px-3", className)} {...props} />;
+  const { state } = useSidebar();
+
+  return (
+    <div
+      className={cn(
+        "relative flex h-[var(--shell-header-height)] shrink-0 items-center border-b border-border",
+        state === "collapsed" ? "justify-center px-2.5" : "px-3",
+        className
+      )}
+      {...props}
+    />
+  );
 }
 
 export function SidebarContent({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("deckr-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-3", className)} {...props} />;
+  const { state } = useSidebar();
+
+  return (
+    <div
+      className={cn(
+        "deckr-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto py-3",
+        state === "collapsed" ? "px-2.5" : "px-2",
+        className
+      )}
+      {...props}
+    />
+  );
 }
 
 export function SidebarFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("shrink-0 border-t border-border p-2", className)} {...props} />;
+  const { state } = useSidebar();
+
+  return (
+    <div
+      className={cn("shrink-0 border-t border-border py-2", state === "collapsed" ? "px-2.5" : "px-2", className)}
+      {...props}
+    />
+  );
 }
 
 export function SidebarGroup({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
@@ -211,10 +241,10 @@ export function SidebarMenuButton({
   const child = asChild ? Children.only(children) : null;
   const classes = cn(
     "group/menu-button flex items-center gap-3 rounded-md text-sm font-medium transition-[background,color,box-shadow] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-50",
-    state === "collapsed" ? "mx-auto h-10 w-10 justify-center px-0" : "h-10 w-full justify-start px-3",
+    state === "collapsed" ? "mx-auto h-9 w-9 justify-center px-0" : "h-10 w-full justify-start px-3",
     isActive
-      ? "bg-foreground text-background shadow-control"
-      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+      ? "bg-muted text-foreground ring-1 ring-border"
+      : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
     className
   );
 
@@ -246,7 +276,12 @@ export function SidebarMenuButton({
   );
 }
 
-export function SidebarTrigger({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+type SidebarTriggerProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  /** `bar` sits in the top bar; `edge` floats on the sidebar seam (legacy). */
+  placement?: "bar" | "edge";
+};
+
+export function SidebarTrigger({ className, placement = "bar", ...props }: SidebarTriggerProps) {
   const { open, toggleSidebar } = useSidebar();
   const Icon = open ? PanelLeftClose : PanelLeftOpen;
 
@@ -255,7 +290,10 @@ export function SidebarTrigger({ className, ...props }: ButtonHTMLAttributes<HTM
       type="button"
       onClick={toggleSidebar}
       className={cn(
-        "absolute -right-3 top-5 z-50 flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground shadow-panel transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        "flex shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        placement === "edge"
+          ? "absolute -right-3 top-1/2 z-50 h-7 w-7 -translate-y-1/2 rounded-full border border-border bg-surface shadow-panel"
+          : "h-8 w-8 rounded-md border border-border bg-surface",
         className
       )}
       aria-label={open ? "Collapse navigation" : "Expand navigation"}

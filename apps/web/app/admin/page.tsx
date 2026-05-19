@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { Database, KeyRound, ListTree, ServerCog } from "lucide-react";
 
 import { AdminMetadataEditor } from "@/components/admin-metadata-editor";
@@ -43,8 +44,14 @@ export default function AdminPage() {
         description="Review uploaded content as files first, then correct metadata for the slides extracted under each file."
       />
       <div className="space-y-6">
-        <AdminMetadataEditor />
-        <div className="grid gap-8 border-t border-border px-5 py-6 sm:px-6 xl:grid-cols-3">
+        <Suspense
+          fallback={
+            <div className="border-y border-border px-5 py-12 text-sm text-muted-foreground">Loading metadata editor...</div>
+          }
+        >
+          <AdminMetadataEditor />
+        </Suspense>
+        <div className="grid gap-6 border-t border-border px-4 py-4 sm:px-5 sm:py-5 xl:grid-cols-3">
           <section>
             <div className="flex items-center gap-2">
               <ListTree className="h-4 w-4 text-muted-foreground" />

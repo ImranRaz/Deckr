@@ -39,6 +39,7 @@ def _ensure_sqlite_dev_columns() -> None:
             "confidence_score": "FLOAT",
             "classification_reason": "TEXT",
             "needs_review": "BOOLEAN NOT NULL DEFAULT 0",
+            "hidden_from_gallery": "BOOLEAN NOT NULL DEFAULT 0",
         }
         for column_name, definition in slide_column_definitions.items():
             if column_name not in slide_columns:

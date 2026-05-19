@@ -193,9 +193,7 @@ export function UploadedCatalogsWorkspace({
 
         <div className="grid gap-4 md:grid-cols-2">
           {detail?.slides.map((asset) => (
-            <Link key={asset.id} href={`/catalog/${asset.id}`}>
-              <SlideCard asset={asset} />
-            </Link>
+            <SlideCard key={asset.id} asset={asset} />
           ))}
         </div>
         {!detail?.slides.length ? (
@@ -274,6 +272,7 @@ function previewAssetFromCatalog(catalog: CatalogSummary): SlideAsset | null {
     extractedText: "",
     thumbnailPath,
     needsReview: false,
+    hiddenFromGallery: false,
     tags: [],
     editabilityScore: "Medium",
     approvalStatus: catalog.approvalStatus,

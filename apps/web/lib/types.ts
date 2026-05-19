@@ -32,6 +32,7 @@ export type SlideAsset = {
   confidenceScore?: number | null;
   classificationReason?: string | null;
   needsReview: boolean;
+  hiddenFromGallery: boolean;
   proposalArchetype?: string | null;
   domain?: string | null;
   platform?: string | null;

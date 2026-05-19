@@ -1,23 +1,32 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  FileStack,
-  Layers3,
-  Loader2,
-  Save,
-  Search,
-  Tags,
-  Trash2
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ChevronLeft, ChevronRight, Layers3, Loader2, Search, Tags, Trash2, X } from "lucide-react";
 
+import { AdminContextBar } from "@/components/admin/admin-context-bar";
+import { DeckStackedThumbnails } from "@/components/deck-catalog-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { deleteSourceDeck, fetchAssets, fetchUploadHistory, mediaUrl, updateAssetMetadata, updateSourceDeckMetadata } from "@/lib/api";
+import {
+  adminUrlsEqual,
+  buildAdminUrl,
+  parseAdminUrl,
+  type AdminSlideFilter,
+  type AdminUrlState
+} from "@/lib/admin-url";
+import {
+  deleteSourceDeck,
+  fetchAssets,
+  fetchUploadHistory,
+  mediaUrl,
+  updateAssetMetadata,
+  updateSourceDeckMetadata
+} from "@/lib/api";
 import type { ApprovalStatus, EditabilityScore, SlideAsset, UploadHistory } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 
@@ -31,6 +40,7 @@ type SlideFormState = {
   confidenceScore: string;
   classificationReason: string;
   needsReview: boolean;
+  hiddenFromGallery: boolean;
   approvalStatus: ApprovalStatus;
   editabilityScore: EditabilityScore;
   tags: string;
@@ -107,6 +117,13 @@ const reusableEvidenceTypes = [
 ];
 const confidentialityLevels = ["Internal", "Client confidential", "Restricted", "Public approved"];
 
+const slideFilterOptions: { id: AdminSlideFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "needs_review", label: "Needs review" },
+  { id: "draft", label: "Draft" },
+  { id: "approved", label: "Approved" }
+];
+
 function toSlideForm(asset: SlideAsset): SlideFormState {
   return {
     title: asset.title,
@@ -118,6 +135,7 @@ function toSlideForm(asset: SlideAsset): SlideFormState {
     confidenceScore: asset.confidenceScore == null ? "" : String(asset.confidenceScore),
     classificationReason: asset.classificationReason ?? "",
     needsReview: asset.needsReview,
+    hiddenFromGallery: asset.hiddenFromGallery ?? false,
     approvalStatus: asset.approvalStatus,
     editabilityScore: asset.editabilityScore,
     tags: (asset.tags ?? []).join(", ")
@@ -160,10 +178,6 @@ function deckLabel(content: ContentItem): string {
   return content.deckName ?? content.name;
 }
 
-function deckInitial(content: ContentItem): string {
-  return (content.clientName ?? content.deckName ?? content.name).trim().charAt(0).toUpperCase() || "D";
-}
-
 function slideLabel(asset: SlideAsset): string {
   return asset.taxonomyCategory ?? `Slide ${asset.slideNumber}`;
 }
@@ -173,6 +187,44 @@ function statusTone(status: ApprovalStatus): "green" | "neutral" | "amber" | "re
   if (status === "Restricted") return "amber";
   if (status === "Retired") return "red";
   return "neutral";
+}
+
+function slideNeedsAttention(asset: SlideAsset): boolean {
+  return asset.needsReview && asset.approvalStatus !== "Approved";
+}
+
+function matchesSlideFilter(asset: SlideAsset, filter: AdminSlideFilter): boolean {
+  if (filter === "needs_review") return slideNeedsAttention(asset);
+  if (filter === "draft") return asset.approvalStatus === "Draft";
+  if (filter === "approved") return asset.approvalStatus === "Approved";
+  return true;
+}
+
+const adminContentWidth = "mx-auto w-full max-w-4xl";
+
+function inheritedDeckRows(deckForm: DeckFormState | null): { label: string; value: string }[] {
+  if (!deckForm) return [];
+  return [
+    { label: "Client", value: deckForm.clientName },
+    { label: "Type", value: deckForm.deckContentType },
+    { label: "Platform", value: deckForm.platform },
+    { label: "Domain", value: deckForm.domain }
+  ].filter((row) => row.value.trim());
+}
+
+function slideListBadges(asset: SlideAsset): { tone: "green" | "neutral" | "amber" | "blue" | "red"; label: string }[] {
+  if (asset.hiddenFromGallery) {
+    return [{ tone: "neutral", label: "Hidden" }];
+  }
+  if (asset.approvalStatus === "Approved" && !slideNeedsAttention(asset)) {
+    return [{ tone: "green", label: "Approved" }];
+  }
+  const badges: { tone: "green" | "neutral" | "amber" | "blue" | "red"; label: string }[] = [];
+  if (slideNeedsAttention(asset)) {
+    badges.push({ tone: "amber", label: "Review" });
+  }
+  badges.push({ tone: statusTone(asset.approvalStatus), label: asset.approvalStatus });
+  return badges;
 }
 
 function SelectField({
@@ -208,7 +260,7 @@ function SelectField({
 function SlideMiniature({ asset, className }: { asset: SlideAsset; className?: string }) {
   const imageUrl = mediaUrl(asset.thumbnailPath);
   return (
-    <div className={cn("aspect-[16/9] w-24 shrink-0 overflow-hidden rounded-md bg-white", className)}>
+    <div className={cn("aspect-[16/9] w-16 shrink-0 overflow-hidden rounded-md bg-white", className)}>
       {imageUrl ? (
         <img src={imageUrl} alt={slideLabel(asset)} className="h-full w-full object-contain" />
       ) : (
@@ -238,11 +290,16 @@ function SlidePreviewPanel({ asset }: { asset: SlideAsset }) {
 }
 
 export function AdminMetadataEditor() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
   const [assets, setAssets] = useState<SlideAsset[]>([]);
   const [uploads, setUploads] = useState<UploadHistory[]>([]);
   const [selectedDeckId, setSelectedDeckId] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [deckEditorOpen, setDeckEditorOpen] = useState(false);
+  const [slideFilter, setSlideFilter] = useState<AdminSlideFilter>("all");
   const [slideForm, setSlideForm] = useState<SlideFormState | null>(null);
   const [deckForm, setDeckForm] = useState<DeckFormState | null>(null);
   const [contentQuery, setContentQuery] = useState("");
@@ -251,26 +308,51 @@ export function AdminMetadataEditor() {
   const [message, setMessage] = useState("Loading uploaded content");
   const [busy, setBusy] = useState(false);
 
+  const slideRowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const slideListRef = useRef<HTMLDivElement>(null);
+  const urlHydrated = useRef(false);
+  const syncingFromUrl = useRef(false);
+  const lastNavigatedUrl = useRef<string | null>(null);
+  const replaceNextNav = useRef(false);
+
+  const currentUrl = useMemo(() => {
+    const query = searchParams.toString();
+    return query ? `${pathname}?${query}` : pathname;
+  }, [pathname, searchParams]);
+
+  const applyAdminState = useCallback((state: AdminUrlState, options?: { replace?: boolean }) => {
+    replaceNextNav.current = options?.replace ?? false;
+    setSelectedDeckId(state.deckId);
+    setSelectedId(state.slideId);
+    setDeckEditorOpen(state.viewDeck && !state.slideId);
+    setSlideFilter(state.filter);
+    setSlideQuery("");
+    if (!state.deckId) {
+      setDeckEditorOpen(false);
+      setSelectedId("");
+    }
+  }, []);
+
   async function refresh() {
     setBusy(true);
     try {
       const [assetResponse, uploadResponse] = await Promise.all([
-        fetchAssets({ includeContent: true, limit: 250 }),
+        fetchAssets({ includeContent: true, includeHidden: true, limit: 250 }),
         fetchUploadHistory()
       ]);
       setAssets(assetResponse.items);
       setUploads(uploadResponse);
 
       const deckIds = new Set(assetResponse.items.map((asset) => asset.sourceDeckId));
-      setSelectedDeckId((current) => (current && deckIds.has(current) ? current : ""));
+      if (selectedDeckId && !deckIds.has(selectedDeckId)) {
+        applyAdminState({ deckId: "", slideId: "", viewDeck: false, filter: slideFilter }, { replace: true });
+      }
       setOnline(true);
       setMessage(assetResponse.items.length ? "Live content library" : "No uploaded content yet. Upload a PPTX deck first.");
     } catch {
       setAssets([]);
       setUploads([]);
-      setSelectedDeckId("");
-      setSelectedId("");
-      setDeckEditorOpen(false);
+      applyAdminState({ deckId: "", slideId: "", viewDeck: false, filter: "all" }, { replace: true });
       setOnline(false);
       setMessage("API unavailable. Start the backend to edit real metadata.");
     } finally {
@@ -280,6 +362,7 @@ export function AdminMetadataEditor() {
 
   useEffect(() => {
     void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const contentItems = useMemo(() => {
@@ -364,12 +447,15 @@ export function AdminMetadataEditor() {
   }, [assets, selectedDeckId]);
 
   const filteredSlides = useMemo(() => {
+    let slides = deckSlides.filter((asset) => matchesSlideFilter(asset, slideFilter));
     const normalized = slideQuery.trim().toLowerCase();
-    if (!normalized) return deckSlides;
-    return deckSlides.filter((asset) =>
-      `${asset.slideNumber} ${asset.title} ${asset.summary} ${asset.taxonomyCategory} ${asset.slideType} ${asset.solutionPlanLayer} ${asset.sectionContext} ${asset.tags.join(" ")}`.toLowerCase().includes(normalized)
+    if (!normalized) return slides;
+    return slides.filter((asset) =>
+      `${asset.slideNumber} ${asset.title} ${asset.summary} ${asset.taxonomyCategory} ${asset.slideType} ${asset.solutionPlanLayer} ${asset.sectionContext} ${asset.tags.join(" ")}`
+        .toLowerCase()
+        .includes(normalized)
     );
-  }, [deckSlides, slideQuery]);
+  }, [deckSlides, slideQuery, slideFilter]);
 
   const selectedAsset = useMemo(
     () => deckSlides.find((asset) => asset.id === selectedId),
@@ -386,13 +472,133 @@ export function AdminMetadataEditor() {
     [deckSlides]
   );
 
+  const needsAttentionCount = useMemo(
+    () => deckSlides.filter((asset) => slideNeedsAttention(asset)).length,
+    [deckSlides]
+  );
+
+  const deckPreviewThumbnails = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const asset of assets) {
+      if (!asset.thumbnailPath) continue;
+      const paths = map.get(asset.sourceDeckId) ?? [];
+      if (paths.length < 3) {
+        paths.push(asset.thumbnailPath);
+        map.set(asset.sourceDeckId, paths);
+      }
+    }
+    return map;
+  }, [assets]);
+
+  const navDepth = useMemo(() => {
+    if (!selectedDeckId) return 0;
+    if (selectedId || deckEditorOpen) return 2;
+    return 1;
+  }, [selectedDeckId, selectedId, deckEditorOpen]);
+
+  const nextSlide = useMemo(() => {
+    if (selectedSlideIndex < 0 || selectedSlideIndex >= deckSlides.length - 1) return null;
+    return deckSlides[selectedSlideIndex + 1];
+  }, [deckSlides, selectedSlideIndex]);
+
+  const editorMode = useMemo((): "slide" | "deck" | "overview" => {
+    if (selectedAsset && slideForm) return "slide";
+    if (deckEditorOpen && deckForm && selectedContent) return "deck";
+    return "overview";
+  }, [selectedAsset, slideForm, deckEditorOpen, deckForm, selectedContent]);
+
+  // Hydrate selection from URL on first data load
+  useEffect(() => {
+    if (urlHydrated.current || !contentItems.length) return;
+    const parsed = parseAdminUrl(searchParams);
+    urlHydrated.current = true;
+    syncingFromUrl.current = true;
+
+    if (parsed.deckId && contentItems.some((item) => item.deckId === parsed.deckId)) {
+      setSelectedDeckId(parsed.deckId);
+      setSlideFilter(parsed.filter);
+      const slides = assets.filter((a) => a.sourceDeckId === parsed.deckId);
+      if (parsed.slideId && slides.some((s) => s.id === parsed.slideId)) {
+        setSelectedId(parsed.slideId);
+        setDeckEditorOpen(false);
+      } else if (parsed.viewDeck) {
+        setSelectedId("");
+        setDeckEditorOpen(true);
+      } else {
+        setSelectedId("");
+        setDeckEditorOpen(false);
+      }
+    }
+
+    syncingFromUrl.current = false;
+  }, [contentItems, assets, searchParams]);
+
+  // Browser back/forward: apply URL when it changes without our push
+  useEffect(() => {
+    if (!urlHydrated.current) return;
+    if (lastNavigatedUrl.current && adminUrlsEqual(lastNavigatedUrl.current, currentUrl)) {
+      lastNavigatedUrl.current = null;
+      return;
+    }
+
+    const parsed = parseAdminUrl(searchParams);
+    syncingFromUrl.current = true;
+
+    if (!parsed.deckId) {
+      setSelectedDeckId("");
+      setSelectedId("");
+      setDeckEditorOpen(false);
+      setSlideFilter(parsed.filter);
+    } else if (contentItems.some((item) => item.deckId === parsed.deckId)) {
+      setSelectedDeckId(parsed.deckId);
+      setSlideFilter(parsed.filter);
+      const slides = assets.filter((a) => a.sourceDeckId === parsed.deckId);
+      if (parsed.slideId && slides.some((s) => s.id === parsed.slideId)) {
+        setSelectedId(parsed.slideId);
+        setDeckEditorOpen(false);
+      } else if (parsed.viewDeck) {
+        setSelectedId("");
+        setDeckEditorOpen(true);
+      } else {
+        setSelectedId("");
+        setDeckEditorOpen(false);
+      }
+    }
+
+    syncingFromUrl.current = false;
+  }, [currentUrl, searchParams, contentItems, assets]);
+
+  // Push URL when local selection changes (user actions)
+  useEffect(() => {
+    if (!urlHydrated.current || syncingFromUrl.current) return;
+
+    const next = buildAdminUrl({
+      deckId: selectedDeckId,
+      slideId: selectedId,
+      viewDeck: deckEditorOpen,
+      filter: slideFilter
+    });
+
+    if (!adminUrlsEqual(next, currentUrl)) {
+      lastNavigatedUrl.current = next;
+      if (replaceNextNav.current) {
+        replaceNextNav.current = false;
+        router.replace(next, { scroll: false });
+      } else {
+        router.push(next, { scroll: false });
+      }
+    }
+  }, [selectedDeckId, selectedId, deckEditorOpen, slideFilter, currentUrl, router]);
+
   useEffect(() => {
     if (!deckSlides.length) {
       setSelectedId("");
       return;
     }
-    setSelectedId((current) => (current && deckSlides.some((asset) => asset.id === current) ? current : ""));
-  }, [deckSlides]);
+    if (selectedId && !deckSlides.some((asset) => asset.id === selectedId)) {
+      setSelectedId("");
+    }
+  }, [deckSlides, selectedId]);
 
   useEffect(() => {
     setDeckForm(selectedContent ? toDeckForm(selectedContent) : null);
@@ -402,27 +608,122 @@ export function AdminMetadataEditor() {
     setSlideForm(selectedAsset ? toSlideForm(selectedAsset) : null);
   }, [selectedAsset]);
 
+  useEffect(() => {
+    if (!selectedId) return;
+    const node = slideRowRefs.current.get(selectedId);
+    node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [selectedId, filteredSlides]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      if (!selectedAsset) return;
+      if (event.key === "ArrowLeft" || event.key === "k") {
+        event.preventDefault();
+        goToAdjacentSlide(-1);
+      }
+      if (event.key === "ArrowRight" || event.key === "j") {
+        event.preventDefault();
+        goToAdjacentSlide(1);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedAsset, selectedSlideIndex, deckSlides]);
+
   function updateSlideForm<K extends keyof SlideFormState>(key: K, value: SlideFormState[K]) {
-    setSlideForm((current) => (current ? { ...current, [key]: value } : current));
+    setSlideForm((current) => {
+      if (!current) return current;
+      const next = { ...current, [key]: value };
+      if (key === "approvalStatus" && value === "Approved") {
+        next.needsReview = false;
+      }
+      return next;
+    });
   }
 
   function updateDeckForm<K extends keyof DeckFormState>(key: K, value: DeckFormState[K]) {
     setDeckForm((current) => (current ? { ...current, [key]: value } : current));
   }
 
-  function selectContent(deckId: string) {
-    setSelectedDeckId(deckId);
-    setSelectedId("");
-    setDeckEditorOpen(false);
-    setSlideQuery("");
+  function selectDeck(deckId: string) {
+    if (deckId === selectedDeckId) {
+      slideListRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    applyAdminState({ deckId, slideId: "", viewDeck: false, filter: slideFilter });
+  }
+
+  function clearSelection() {
+    applyAdminState({ deckId: "", slideId: "", viewDeck: false, filter: "all" });
+  }
+
+  function openDeckOverview() {
+    if (!selectedDeckId) return;
+    applyAdminState({ deckId: selectedDeckId, slideId: "", viewDeck: false, filter: slideFilter });
+  }
+
+  function openDeckDefaults() {
+    if (!selectedDeckId) return;
+    applyAdminState({ deckId: selectedDeckId, slideId: "", viewDeck: true, filter: slideFilter });
+  }
+
+  function selectSlide(slideId: string) {
+    if (!selectedDeckId) return;
+    applyAdminState({ deckId: selectedDeckId, slideId, viewDeck: false, filter: slideFilter });
+  }
+
+  function setFilter(filter: AdminSlideFilter) {
+    if (!selectedDeckId) {
+      setSlideFilter(filter);
+      return;
+    }
+    applyAdminState({
+      deckId: selectedDeckId,
+      slideId: selectedId,
+      viewDeck: deckEditorOpen,
+      filter
+    });
   }
 
   function goToAdjacentSlide(direction: -1 | 1) {
     if (selectedSlideIndex < 0) return;
     const next = deckSlides[selectedSlideIndex + direction];
-    if (next) {
-      setDeckEditorOpen(false);
-      setSelectedId(next.id);
+    if (next) selectSlide(next.id);
+  }
+
+  function jumpToNextReview() {
+    if (!deckSlides.length) return;
+    const start = selectedSlideIndex >= 0 ? selectedSlideIndex + 1 : 0;
+    for (let index = start; index < deckSlides.length; index += 1) {
+      if (slideNeedsAttention(deckSlides[index])) {
+        selectSlide(deckSlides[index].id);
+        return;
+      }
+    }
+    for (let index = 0; index < start; index += 1) {
+      if (slideNeedsAttention(deckSlides[index])) {
+        selectSlide(deckSlides[index].id);
+        return;
+      }
+    }
+  }
+
+  function goBackOneLevel() {
+    if (selectedId || deckEditorOpen) {
+      openDeckOverview();
+      return;
+    }
+    if (selectedDeckId) {
+      clearSelection();
     }
   }
 
@@ -460,6 +761,21 @@ export function AdminMetadataEditor() {
     }
   }
 
+  async function setHiddenFromGallery(hidden: boolean) {
+    if (!selectedAsset) return;
+    setBusy(true);
+    try {
+      const updated = await updateAssetMetadata(selectedAsset.id, { hiddenFromGallery: hidden });
+      setAssets((current) => current.map((asset) => (asset.id === updated.id ? updated : asset)));
+      setSlideForm((current) => (current ? { ...current, hiddenFromGallery: hidden } : current));
+      setMessage(hidden ? "Slide hidden from gallery" : "Slide visible in gallery again");
+    } catch {
+      setMessage("Could not update gallery visibility. Check the API server.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveSlide() {
     if (!slideForm || !selectedAsset) return;
     setBusy(true);
@@ -473,7 +789,8 @@ export function AdminMetadataEditor() {
         sectionContext: slideForm.sectionContext,
         confidenceScore: slideForm.confidenceScore ? Number(slideForm.confidenceScore) : undefined,
         classificationReason: slideForm.classificationReason,
-        needsReview: slideForm.needsReview,
+        needsReview: slideForm.approvalStatus === "Approved" ? false : slideForm.needsReview,
+        hiddenFromGallery: slideForm.hiddenFromGallery,
         approvalStatus: slideForm.approvalStatus,
         editabilityScore: slideForm.editabilityScore,
         tags: parseTags(slideForm.tags)
@@ -497,9 +814,7 @@ export function AdminMetadataEditor() {
     try {
       await deleteSourceDeck(content.deckId);
       if (selectedDeckId === content.deckId) {
-        setSelectedDeckId("");
-        setSelectedId("");
-        setDeckEditorOpen(false);
+        applyAdminState({ deckId: "", slideId: "", viewDeck: false, filter: slideFilter }, { replace: true });
       }
       setMessage("Uploaded deck deleted");
       await refresh();
@@ -512,454 +827,535 @@ export function AdminMetadataEditor() {
 
   return (
     <div className="overflow-hidden border-y border-border bg-background">
-      <div
-        className={cn(
-          "grid min-h-[calc(100dvh-13rem)] transition-[grid-template-columns] duration-300 ease-out",
-          !selectedContent ? "xl:grid-cols-[minmax(360px,520px)]" : null,
-          selectedContent && !selectedAsset && !deckEditorOpen ? "xl:grid-cols-[76px_minmax(0,1fr)]" : null,
-          selectedContent && (selectedAsset || deckEditorOpen) ? "xl:grid-cols-[76px_132px_minmax(0,1fr)]" : null
-        )}
-      >
-        <aside className={cn("min-w-0 border-b border-border xl:border-b-0 xl:border-r", selectedContent ? "p-2" : "p-4")}>
-          {selectedContent ? (
-            <div className="flex flex-col items-center gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-foreground text-sm font-semibold text-background">
-                D
-              </div>
-              <span className={cn("h-2 w-2 rounded-full", online ? "bg-success" : "bg-warning")} />
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold">Uploaded content</h2>
-                  <p className="mt-1 truncate text-xs text-muted-foreground">{message}</p>
-                </div>
-                <Badge tone={online ? "green" : "amber"}>{online ? "Live" : "Offline"}</Badge>
-              </div>
-              <div className="relative mt-4">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input value={contentQuery} onChange={(event) => setContentQuery(event.target.value)} className="pl-9" placeholder="Find upload" />
-              </div>
-            </>
+      <div className="relative min-h-[calc(100dvh-13rem)] overflow-hidden">
+        {navDepth === 2 ? (
+          <button
+            type="button"
+            className="absolute inset-0 z-10 bg-foreground/10 transition-opacity duration-300"
+            onClick={goBackOneLevel}
+            aria-label="Go back"
+          />
+        ) : null}
+
+        {/* Panel 0: Deck library */}
+        <aside
+          className={cn(
+            "absolute inset-y-0 inset-x-0 z-0 flex flex-col bg-background transition-all duration-300 ease-out",
+            navDepth === 0 && "translate-x-0 opacity-100",
+            navDepth >= 1 && "pointer-events-none -translate-x-full opacity-0"
           )}
-          <div className={cn("deckr-scrollbar max-h-[760px] overflow-auto pr-1", selectedContent ? "mt-5 space-y-2" : "mt-4 space-y-2")}>
-            {filteredContent.map((content) => (
-              <div
-                key={content.deckId}
-                className={cn(
-                  "w-full transition hover:bg-muted/40",
-                  selectedContent
-                    ? "rounded-xl"
-                    : "rounded-xl border p-3 text-left hover:border-foreground/25",
-                  selectedDeckId === content.deckId
-                    ? selectedContent
-                      ? "bg-foreground text-background"
-                      : "border-foreground bg-surface"
-                    : selectedContent
-                      ? "text-muted-foreground"
-                      : "border-border bg-surface"
-                )}
-              >
-                {selectedContent ? (
-                  <button
-                    type="button"
-                    onClick={() => selectContent(content.deckId)}
-                    title={deckLabel(content)}
-                    className="flex h-12 w-full items-center justify-center rounded-xl"
+        >
+          <div className={cn("flex h-full min-h-0 flex-col p-4 sm:px-6", adminContentWidth)}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold">Uploaded content</h2>
+              <p className="mt-1 truncate text-xs text-muted-foreground">{message}</p>
+            </div>
+            <Badge tone={online ? "green" : "amber"}>{online ? "Live" : "Offline"}</Badge>
+          </div>
+          <div className="relative mt-4">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={contentQuery}
+              onChange={(event) => setContentQuery(event.target.value)}
+              className="pl-9"
+              placeholder="Find upload"
+            />
+          </div>
+          <div className="deckr-scrollbar mt-4 min-h-0 flex-1 overflow-auto pr-1">
+            <div className="grid gap-4 sm:grid-cols-2">
+              {filteredContent.map((content) => {
+                const previewPaths = deckPreviewThumbnails.get(content.deckId) ?? [];
+                return (
+                  <div
+                    key={content.deckId}
+                    className="overflow-hidden rounded-xl border border-border bg-surface transition hover:border-foreground/25 hover:shadow-sm"
                   >
-                    <span className="text-sm font-semibold">{deckInitial(content)}</span>
-                  </button>
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => selectContent(content.deckId)}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <div className="truncate text-sm font-semibold">{deckLabel(content)}</div>
-                        <div className="mt-1 truncate text-xs text-muted-foreground">{content.name}</div>
-                      </button>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <FileStack className="h-4 w-4 text-muted-foreground" />
-                        <button
-                          type="button"
-                          onClick={() => void deleteContent(content)}
-                          disabled={busy}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-danger/10 hover:text-danger disabled:cursor-not-allowed disabled:opacity-50"
-                          aria-label={`Delete ${deckLabel(content)}`}
-                          title={`Delete ${deckLabel(content)}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
                     <button
                       type="button"
-                      onClick={() => selectContent(content.deckId)}
-                      className="mt-3 block w-full text-left"
+                      onClick={() => selectDeck(content.deckId)}
+                      className="flex w-full flex-col text-left"
                     >
-                      <div className="flex flex-wrap gap-1.5">
-                        <Badge tone="blue">{content.slideCount} slides</Badge>
-                        {content.deckContentType ? <Badge>{content.deckContentType}</Badge> : null}
-                        {content.approvalStatus ? <Badge tone={statusTone(content.approvalStatus)}>{content.approvalStatus}</Badge> : null}
+                      <div className="p-3 pb-0">
+                        <DeckStackedThumbnails
+                          paths={previewPaths}
+                          slideCount={content.slideCount}
+                          gallerySize="medium"
+                        />
                       </div>
-                      {content.createdAt ? (
-                        <div className="mt-2 text-xs text-muted-foreground">{formatDate(content.createdAt)}</div>
-                      ) : null}
+                      <div className="p-3 pt-2">
+                        <div className="truncate text-sm font-semibold">{deckLabel(content)}</div>
+                        <div className="mt-0.5 truncate text-xs text-muted-foreground">{content.name}</div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          <Badge tone="blue">
+                            <Layers3 className="mr-1 inline h-3 w-3" />
+                            {content.slideCount} slides
+                          </Badge>
+                          {content.approvalStatus ? (
+                            <Badge tone={statusTone(content.approvalStatus)}>{content.approvalStatus}</Badge>
+                          ) : null}
+                        </div>
+                        {content.createdAt ? (
+                          <div className="mt-1 text-xs text-muted-foreground">{formatDate(content.createdAt)}</div>
+                        ) : null}
+                      </div>
                     </button>
-                  </>
-                )}
-              </div>
-            ))}
-            {!filteredContent.length ? (
-              <div className="rounded-xl border border-dashed border-border bg-surface p-4 text-sm leading-6 text-muted-foreground">
-                No uploaded content to edit yet. Upload a PPTX deck first.
-              </div>
-            ) : null}
+                    <div className="flex justify-end border-t border-border px-2 py-1">
+                      <button
+                        type="button"
+                        onClick={() => void deleteContent(content)}
+                        disabled={busy}
+                        className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-danger/10 hover:text-danger disabled:cursor-not-allowed disabled:opacity-50"
+                        aria-label={`Delete ${deckLabel(content)}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {!filteredContent.length ? (
+                <div className="rounded-xl border border-dashed border-border bg-surface p-4 text-sm leading-6 text-muted-foreground sm:col-span-2">
+                  No uploaded content to edit yet. Upload a PPTX deck first.
+                </div>
+              ) : null}
+            </div>
+          </div>
           </div>
         </aside>
 
+        {/* Panel 1: Slide navigator */}
         {selectedContent ? (
-          <section className={cn("min-w-0 border-b border-border xl:border-b-0 xl:border-r", selectedAsset || deckEditorOpen ? "p-2" : "p-5")}>
-            {selectedAsset || deckEditorOpen ? (
-              <>
-                <div className="flex flex-col items-center gap-2">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted">
-                    <Layers3 className="h-4 w-4 text-muted-foreground" />
-                  </div>
-                  <Badge tone="blue">{deckSlides.length}</Badge>
-                </div>
-                <div className="deckr-scrollbar mt-5 max-h-[720px] space-y-2 overflow-auto pr-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedId("");
-                      setDeckEditorOpen(true);
-                    }}
-                    title="Deck metadata"
-                    className={cn(
-                      "flex h-12 w-full items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground",
-                      deckEditorOpen ? "bg-muted text-foreground" : null
-                    )}
-                  >
-                    <FileStack className="h-4 w-4" />
-                  </button>
-                  {filteredSlides.map((asset) => (
-                    <button
-                      key={asset.id}
-                      type="button"
-                      onClick={() => {
-                        setDeckEditorOpen(false);
-                        setSelectedId(asset.id);
-                      }}
-                      title={`${slideLabel(asset)} - slide ${asset.slideNumber}`}
-                      className={cn(
-                        "w-full rounded-xl p-1 transition hover:bg-muted",
-                        selectedAsset?.id === asset.id ? "bg-muted" : "bg-transparent"
-                      )}
-                    >
-                      <SlideMiniature asset={asset} className="w-full rounded-lg" />
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Layers3 className="h-4 w-4 text-muted-foreground" />
-                      <h2 className="text-sm font-semibold">Slides in deck</h2>
-                    </div>
-                    <p className="mt-1 truncate text-xs text-muted-foreground">{deckLabel(selectedContent)}</p>
-                  </div>
-                  {deckSlides.length ? <Badge tone="blue">{deckSlides.length}</Badge> : null}
-                </div>
-
+          <section
+            className={cn(
+              "absolute inset-y-0 z-20 flex flex-col bg-background transition-all duration-300 ease-out",
+              navDepth === 1 && "inset-x-0 w-full",
+              navDepth === 2 && "left-0 w-[min(300px,34%)] max-w-xs border-r border-border p-4 shadow-lg",
+              navDepth === 0 && "pointer-events-none translate-x-full opacity-0"
+            )}
+          >
+            <div className={cn("flex min-h-0 flex-1 flex-col", navDepth === 1 && cn(adminContentWidth, "p-4 sm:px-6"))}>
+            {navDepth === 1 ? (
+              <nav
+                className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-border pb-3 text-sm"
+                aria-label="Deck location"
+              >
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedId("");
-                    setDeckEditorOpen(true);
-                  }}
-                  className="mt-4 w-full rounded-2xl border border-foreground bg-surface p-4 text-left transition hover:bg-muted/40"
+                  onClick={clearSelection}
+                  className="text-muted-foreground transition hover:text-foreground"
                 >
-                  <div className="text-xs font-medium text-muted-foreground">Deck-level context</div>
-                  <div className="mt-1 text-base font-semibold">Parent metadata and defaults</div>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    <Badge>{deckForm?.deckContentType || "Content type pending"}</Badge>
-                    <Badge tone={statusTone(deckForm?.approvalStatus ?? "Draft")}>{deckForm?.approvalStatus ?? "Draft"}</Badge>
-                  </div>
+                  Uploaded content
                 </button>
-
-                <div className="relative mt-4">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input value={slideQuery} onChange={(event) => setSlideQuery(event.target.value)} className="pl-9" placeholder="Find slide in this deck" />
-                </div>
-                <div className="deckr-scrollbar mt-4 grid max-h-[680px] gap-3 overflow-auto pr-1 md:grid-cols-2 xl:grid-cols-3">
-                  {filteredSlides.map((asset) => (
-                    <button
-                      key={asset.id}
-                      type="button"
-                      onClick={() => {
-                        setDeckEditorOpen(false);
-                        setSelectedId(asset.id);
-                      }}
-                      className="rounded-2xl border border-border bg-surface p-3 text-left transition hover:border-foreground/25 hover:bg-muted/40"
-                    >
-                      <SlideMiniature asset={asset} className="w-full rounded-lg" />
-                      <div className="mt-3 flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-muted-foreground">Slide {asset.slideNumber}</div>
-                          <div className="mt-1 line-clamp-2 text-sm font-semibold leading-5">{slideLabel(asset)}</div>
-                        </div>
-                        <div className="flex shrink-0 flex-col items-end gap-1">
-                          {asset.needsReview ? <Badge tone="amber">Review</Badge> : null}
-                          <Badge tone={statusTone(asset.approvalStatus)}>{asset.approvalStatus}</Badge>
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                  {!filteredSlides.length ? (
-                    <div className="rounded-xl border border-dashed border-border bg-surface p-4 text-sm leading-6 text-muted-foreground md:col-span-2 xl:col-span-3">
-                      No slides match this filter inside the selected deck.
-                    </div>
-                  ) : null}
-                </div>
-              </>
-            )}
-          </section>
-        ) : null}
-
-        {selectedContent && selectedAsset ? (
-          <section className="min-w-0 p-5">
-            {selectedAsset && slideForm ? (
-              <>
-                <div className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-start lg:justify-between">
-                  <div>
-                    <h2 className="text-base font-semibold">Slide metadata</h2>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Slide {selectedAsset.slideNumber} of {selectedContent ? deckLabel(selectedContent) : "selected content"}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" onClick={() => goToAdjacentSlide(-1)} disabled={selectedSlideIndex <= 0}>
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <Button variant="outline" onClick={() => goToAdjacentSlide(1)} disabled={selectedSlideIndex < 0 || selectedSlideIndex >= deckSlides.length - 1}>
-                      Next
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                    <Button variant="primary" onClick={saveSlide} disabled={busy}>
-                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                      Save slide
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="mt-5 grid gap-6 xl:grid-cols-[minmax(420px,0.9fr)_minmax(420px,1fr)]">
-                  <div className="space-y-4">
-                    <SlidePreviewPanel asset={selectedAsset} />
-                    <div className="rounded-xl border border-border bg-surface p-4">
-                      <div className="text-xs font-medium uppercase text-muted-foreground">Inherited deck context</div>
-                      <div className="mt-3 grid gap-2 text-sm">
-                        <div className="flex justify-between gap-3">
-                          <span className="text-muted-foreground">Client</span>
-                          <span className="text-right font-medium">{deckForm?.clientName || "Unset"}</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-muted-foreground">Type</span>
-                          <span className="text-right font-medium">{deckForm?.deckContentType || "Unset"}</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-muted-foreground">Platform</span>
-                          <span className="text-right font-medium">{deckForm?.platform || "Unset"}</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-muted-foreground">Domain</span>
-                          <span className="text-right font-medium">{deckForm?.domain || "Unset"}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid content-start gap-4 lg:grid-cols-2">
-                    <label className="space-y-2 lg:col-span-2">
-                      <span className="text-xs font-medium uppercase text-muted-foreground">Original slide title</span>
-                      <Input value={slideForm.title} onChange={(event) => updateSlideForm("title", event.target.value)} />
-                    </label>
-                    <label className="space-y-2 lg:col-span-2">
-                      <span className="text-xs font-medium uppercase text-muted-foreground">Internal summary</span>
-                      <Textarea value={slideForm.summary} onChange={(event) => updateSlideForm("summary", event.target.value)} className="min-h-36" />
-                    </label>
-                    <label className="space-y-2">
-                      <span className="text-xs font-medium uppercase text-muted-foreground">Slide category</span>
-                      <Input value={slideForm.taxonomyCategory} onChange={(event) => updateSlideForm("taxonomyCategory", event.target.value)} />
-                    </label>
-                    <SelectField
-                      label="Slide type"
-                      value={slideForm.slideType}
-                      options={slideTypes}
-                      onChange={(value) => updateSlideForm("slideType", value)}
-                    />
-                    <SelectField
-                      label="Solution plan layer"
-                      value={slideForm.solutionPlanLayer}
-                      options={solutionPlanLayers}
-                      onChange={(value) => updateSlideForm("solutionPlanLayer", value)}
-                    />
-                    <label className="space-y-2">
-                      <span className="text-xs font-medium uppercase text-muted-foreground">Section context</span>
-                      <Input value={slideForm.sectionContext} onChange={(event) => updateSlideForm("sectionContext", event.target.value)} />
-                    </label>
-                    <label className="space-y-2">
-                      <span className="text-xs font-medium uppercase text-muted-foreground">Confidence</span>
-                      <Input
-                        value={slideForm.confidenceScore}
-                        onChange={(event) => updateSlideForm("confidenceScore", event.target.value)}
-                        placeholder="0.92"
-                      />
-                    </label>
-                    <label className="flex items-center gap-2 pt-6 text-sm font-medium">
-                      <input
-                        type="checkbox"
-                        checked={slideForm.needsReview}
-                        onChange={(event) => updateSlideForm("needsReview", event.target.checked)}
-                        className="h-4 w-4 rounded border-border"
-                      />
-                      Needs metadata review
-                    </label>
-                    <SelectField
-                      label="Approval status"
-                      value={slideForm.approvalStatus}
-                      options={approvalStatuses}
-                      onChange={(value) => updateSlideForm("approvalStatus", value as ApprovalStatus)}
-                    />
-                    <SelectField
-                      label="Editability"
-                      value={slideForm.editabilityScore}
-                      options={editabilityScores}
-                      onChange={(value) => updateSlideForm("editabilityScore", value as EditabilityScore)}
-                    />
-                    <label className="space-y-2 lg:col-span-2">
-                      <span className="text-xs font-medium uppercase text-muted-foreground">Classification reason</span>
-                      <Textarea
-                        value={slideForm.classificationReason}
-                        onChange={(event) => updateSlideForm("classificationReason", event.target.value)}
-                        className="min-h-20"
-                      />
-                    </label>
-                    <label className="space-y-2 lg:col-span-2">
-                      <span className="inline-flex items-center gap-2 text-xs font-medium uppercase text-muted-foreground">
-                        <Tags className="h-3.5 w-3.5" />
-                        Slide-specific tags
-                      </span>
-                      <Input value={slideForm.tags} onChange={(event) => updateSlideForm("tags", event.target.value)} placeholder="Comma-separated tags" />
-                    </label>
-                    <div className="rounded-xl border border-border bg-surface p-4 lg:col-span-2">
-                      <div className="text-xs font-medium uppercase text-muted-foreground">Current slide tags</div>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {parseTags(slideForm.tags).length ? (
-                          parseTags(slideForm.tags).map((tag) => (
-                            <Badge key={tag} tone="blue">{tag}</Badge>
-                          ))
-                        ) : (
-                          <span className="text-sm text-muted-foreground">No slide-specific tags yet.</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </>
+                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60" aria-hidden />
+                <span className="font-semibold">{deckLabel(selectedContent)}</span>
+              </nav>
             ) : null}
-          </section>
-        ) : null}
 
-        {selectedContent && !selectedAsset && deckEditorOpen && deckForm ? (
-          <section className="min-w-0 p-5">
-            <div className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-start lg:justify-between">
-              <div>
-                <div className="text-xs font-semibold uppercase text-muted-foreground">Deck defaults</div>
-                <h2 className="mt-1 text-lg font-semibold">{deckLabel(selectedContent)}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {deckSlides.length} slides extracted, {reviewedCount} approved. Saving deck defaults updates shared metadata for this deck. Changing deck status applies that status to every slide in one step; you can still set individual slides to Draft or another status afterward.
+            <div className="flex items-center gap-2 border-b border-border pb-3">
+              {navDepth === 2 ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  onClick={goBackOneLevel}
+                  aria-label="Back to slide list"
+                  title="Back to slide list"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+              ) : null}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <Layers3 className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <h2 className="truncate text-sm font-semibold">{deckLabel(selectedContent)}</h2>
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {deckSlides.length} slides · {reviewedCount} approved
+                  {needsAttentionCount > 0 ? ` · ${needsAttentionCount} need review` : ""}
                 </p>
               </div>
-              <Button variant="primary" onClick={saveDeck} disabled={busy}>
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Save deck defaults
-              </Button>
+              {navDepth === 2 ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  onClick={openDeckOverview}
+                  aria-label="Close slide editor"
+                  title="Close slide editor"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              ) : null}
             </div>
 
-            <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <label className="space-y-2 md:col-span-2">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Deck name</span>
-                <Input value={deckForm.name} onChange={(event) => updateDeckForm("name", event.target.value)} />
-              </label>
-              <label className="space-y-2">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Client</span>
-                <Input value={deckForm.clientName} onChange={(event) => updateDeckForm("clientName", event.target.value)} placeholder="Aspen" />
-              </label>
-              <SelectField
-                label="Content type"
-                value={deckForm.deckContentType}
-                options={deckContentTypes}
-                onChange={(value) => updateDeckForm("deckContentType", value)}
+            <ToggleGroup className="mt-3 h-auto w-full flex-wrap gap-1 rounded-xl p-1">
+              {slideFilterOptions.map((option) => (
+                <ToggleGroupItem
+                  key={option.id}
+                  pressed={slideFilter === option.id}
+                  className="px-2.5 py-1 text-[11px]"
+                  onClick={() => setFilter(option.id)}
+                >
+                  {option.id === "needs_review" && needsAttentionCount > 0
+                    ? `${option.label} (${needsAttentionCount})`
+                    : option.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+
+            <button
+              type="button"
+              onClick={openDeckDefaults}
+              className={cn(
+                "mt-3 w-full rounded-lg border p-3 text-left transition",
+                deckEditorOpen && !selectedId
+                  ? "border-foreground bg-muted"
+                  : "border-border bg-surface hover:border-foreground/25 hover:bg-muted/40"
+              )}
+            >
+              <div className="text-xs font-medium text-muted-foreground">Deck defaults</div>
+              <div className="mt-0.5 text-sm font-semibold">Shared metadata for all slides</div>
+              <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+                {deckForm?.deckContentType || "Content type pending"} · {deckForm?.approvalStatus ?? "Draft"}
+              </p>
+            </button>
+
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={slideQuery}
+                onChange={(event) => setSlideQuery(event.target.value)}
+                className="pl-9"
+                placeholder="Find slide in this deck"
               />
-              <label className="space-y-2">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Industry</span>
-                <Input value={deckForm.industry} onChange={(event) => updateDeckForm("industry", event.target.value)} placeholder="Insurance" />
-              </label>
-              <label className="space-y-2">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Domain</span>
-                <Input value={deckForm.domain} onChange={(event) => updateDeckForm("domain", event.target.value)} placeholder="Enterprise transformation" />
-              </label>
-              <label className="space-y-2">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Platform</span>
-                <Input value={deckForm.platform} onChange={(event) => updateDeckForm("platform", event.target.value)} placeholder="Guidewire Cloud" />
-              </label>
-              <label className="space-y-2">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Archetype</span>
-                <Input value={deckForm.proposalArchetype} onChange={(event) => updateDeckForm("proposalArchetype", event.target.value)} placeholder="Core Implementation" />
-              </label>
-              <label className="space-y-2">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Offering</span>
-                <Input value={deckForm.offering} onChange={(event) => updateDeckForm("offering", event.target.value)} placeholder="ClaimCenter upgrade" />
-              </label>
-              <SelectField
-                label="Evidence type"
-                value={deckForm.reusableEvidenceType}
-                options={reusableEvidenceTypes}
-                onChange={(value) => updateDeckForm("reusableEvidenceType", value)}
-              />
-              <SelectField
-                label="Confidentiality"
-                value={deckForm.confidentiality}
-                options={confidentialityLevels}
-                onChange={(value) => updateDeckForm("confidentiality", value)}
-              />
-              <SelectField
-                label="Deck status"
-                value={deckForm.approvalStatus}
-                options={approvalStatuses}
-                onChange={(value) => updateDeckForm("approvalStatus", value as ApprovalStatus)}
-              />
-              <label className="space-y-2 md:col-span-2 xl:col-span-4">
-                <span className="text-xs font-medium uppercase text-muted-foreground">Implementation context</span>
-                <Textarea
-                  value={deckForm.implementationContext}
-                  onChange={(event) => updateDeckForm("implementationContext", event.target.value)}
-                  className="min-h-28"
-                  placeholder="Tier 1 insurer, Guidewire Cloud migration, billing integration, regional scope..."
-                />
-              </label>
+            </div>
+
+            <div
+              ref={slideListRef}
+              className={cn(
+                "deckr-scrollbar mt-3 min-h-0 flex-1 overflow-auto pr-1",
+                navDepth === 1 ? "grid gap-2 sm:grid-cols-2" : "space-y-2"
+              )}
+            >
+              {filteredSlides.map((asset) => {
+                const isActive = selectedAsset?.id === asset.id;
+                return (
+                  <button
+                    key={asset.id}
+                    ref={(node) => {
+                      if (node) slideRowRefs.current.set(asset.id, node);
+                      else slideRowRefs.current.delete(asset.id);
+                    }}
+                    type="button"
+                    onClick={() => selectSlide(asset.id)}
+                    className={cn(
+                      "flex w-full gap-2 rounded-lg border p-2 text-left transition",
+                      asset.hiddenFromGallery && "opacity-60",
+                      isActive
+                        ? "border-foreground bg-muted"
+                        : "border-border bg-surface hover:border-foreground/25 hover:bg-muted/40"
+                    )}
+                  >
+                    <SlideMiniature asset={asset} />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-muted-foreground">Slide {asset.slideNumber}</div>
+                      <div className="mt-0.5 line-clamp-2 text-xs font-semibold leading-4">{slideLabel(asset)}</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {slideListBadges(asset).map((badge) => (
+                          <Badge key={badge.label} tone={badge.tone} size="sm">
+                            {badge.label}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+              {!filteredSlides.length ? (
+                <div className="rounded-lg border border-dashed border-border bg-surface p-3 text-xs leading-5 text-muted-foreground">
+                  No slides match this filter.
+                </div>
+              ) : null}
+            </div>
             </div>
           </section>
         ) : null}
 
+        {/* Panel 2: Editor */}
+        {selectedContent && navDepth === 2 ? (
+          <section className="deckr-scrollbar absolute inset-y-0 right-0 z-30 w-full overflow-auto border-l border-border bg-background p-5 shadow-2xl transition-all duration-300 ease-out md:w-[calc(100%-min(300px,34%))]">
+            <AdminContextBar
+              mode={editorMode}
+              deckName={deckLabel(selectedContent)}
+              slideNumber={selectedAsset?.slideNumber}
+              slideTotal={deckSlides.length}
+              nextSlideLabel={nextSlide ? `Slide ${nextSlide.slideNumber} — ${slideLabel(nextSlide)}` : null}
+              reviewedCount={reviewedCount}
+              canGoPrev={selectedSlideIndex > 0}
+              canGoNext={selectedSlideIndex >= 0 && selectedSlideIndex < deckSlides.length - 1}
+              busy={busy}
+              onNavigateUploaded={clearSelection}
+              onNavigateDeck={openDeckOverview}
+              onPrev={() => goToAdjacentSlide(-1)}
+              onNext={() => goToAdjacentSlide(1)}
+              onJumpToNextReview={editorMode === "slide" ? jumpToNextReview : undefined}
+              onSave={editorMode === "slide" ? saveSlide : saveDeck}
+              saveLabel={editorMode === "slide" ? "Save slide" : "Save deck defaults"}
+            />
+
+            {editorMode === "slide" && selectedAsset && slideForm ? (
+              <div className="mt-5 grid gap-6 xl:grid-cols-[minmax(320px,0.9fr)_minmax(320px,1fr)]">
+                <div className="space-y-4">
+                  <SlidePreviewPanel asset={selectedAsset} />
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium">Hide from gallery</div>
+                        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                          Keeps this slide in the uploaded deck and admin library, but removes it from the live catalog
+                          gallery. Download original is unchanged.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={slideForm.hiddenFromGallery}
+                        disabled={busy}
+                        onCheckedChange={(checked) => void setHiddenFromGallery(checked)}
+                        aria-label="Hide slide from gallery"
+                      />
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="text-xs font-medium uppercase text-muted-foreground">Inherited deck context</div>
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                      Read-only here. Client, platform, domain, and type are set under deck defaults and apply to every slide.
+                    </p>
+                    {inheritedDeckRows(deckForm).length ? (
+                      <div className="mt-3 grid gap-2 text-sm">
+                        {inheritedDeckRows(deckForm).map((row) => (
+                          <div key={row.label} className="flex justify-between gap-3">
+                            <span className="text-muted-foreground">{row.label}</span>
+                            <span className="text-right font-medium">{row.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-sm text-muted-foreground">No deck defaults filled in yet.</p>
+                    )}
+                    <Button type="button" variant="outline" size="sm" className="mt-3 w-full" onClick={openDeckDefaults}>
+                      Edit deck defaults
+                    </Button>
+
+                  </div>
+                </div>
+
+                <div className="grid content-start gap-4 lg:grid-cols-2">
+                  <label className="space-y-2 lg:col-span-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Original slide title</span>
+                    <Input value={slideForm.title} onChange={(event) => updateSlideForm("title", event.target.value)} />
+                  </label>
+                  <label className="space-y-2 lg:col-span-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Internal summary</span>
+                    <Textarea
+                      value={slideForm.summary}
+                      onChange={(event) => updateSlideForm("summary", event.target.value)}
+                      className="min-h-36"
+                    />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Slide category</span>
+                    <Input
+                      value={slideForm.taxonomyCategory}
+                      onChange={(event) => updateSlideForm("taxonomyCategory", event.target.value)}
+                    />
+                  </label>
+                  <SelectField
+                    label="Slide type"
+                    value={slideForm.slideType}
+                    options={slideTypes}
+                    onChange={(value) => updateSlideForm("slideType", value)}
+                  />
+                  <SelectField
+                    label="Solution plan layer"
+                    value={slideForm.solutionPlanLayer}
+                    options={solutionPlanLayers}
+                    onChange={(value) => updateSlideForm("solutionPlanLayer", value)}
+                  />
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Section context</span>
+                    <Input
+                      value={slideForm.sectionContext}
+                      onChange={(event) => updateSlideForm("sectionContext", event.target.value)}
+                    />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Confidence</span>
+                    <Input
+                      value={slideForm.confidenceScore}
+                      onChange={(event) => updateSlideForm("confidenceScore", event.target.value)}
+                      placeholder="0.92"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 pt-6 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      checked={slideForm.needsReview}
+                      onChange={(event) => updateSlideForm("needsReview", event.target.checked)}
+                      className="h-4 w-4 rounded border-border"
+                    />
+                    Needs metadata review
+                  </label>
+                  <SelectField
+                    label="Approval status"
+                    value={slideForm.approvalStatus}
+                    options={approvalStatuses}
+                    onChange={(value) => updateSlideForm("approvalStatus", value as ApprovalStatus)}
+                  />
+                  <SelectField
+                    label="Editability"
+                    value={slideForm.editabilityScore}
+                    options={editabilityScores}
+                    onChange={(value) => updateSlideForm("editabilityScore", value as EditabilityScore)}
+                  />
+                  <label className="space-y-2 lg:col-span-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Classification reason</span>
+                    <Textarea
+                      value={slideForm.classificationReason}
+                      onChange={(event) => updateSlideForm("classificationReason", event.target.value)}
+                      className="min-h-20"
+                    />
+                  </label>
+                  <label className="space-y-2 lg:col-span-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium uppercase text-muted-foreground">
+                      <Tags className="h-3.5 w-3.5" />
+                      Slide-specific tags
+                    </span>
+                    <Input
+                      value={slideForm.tags}
+                      onChange={(event) => updateSlideForm("tags", event.target.value)}
+                      placeholder="Comma-separated tags"
+                    />
+                  </label>
+                  <div className="rounded-xl border border-border bg-surface p-4 lg:col-span-2">
+                    <div className="text-xs font-medium uppercase text-muted-foreground">Current slide tags</div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {parseTags(slideForm.tags).length ? (
+                        parseTags(slideForm.tags).map((tag) => (
+                          <Badge key={tag} tone="blue">
+                            {tag}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-sm text-muted-foreground">No slide-specific tags yet.</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {editorMode === "deck" && deckForm ? (
+              <div className="mt-5">
+                <p className="mb-4 text-sm text-muted-foreground">
+                  {deckSlides.length} slides extracted, {reviewedCount} approved. Saving deck defaults updates shared
+                  metadata for this deck. Changing deck status applies that status to every slide in one step.
+                </p>
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                  <label className="space-y-2 md:col-span-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Deck name</span>
+                    <Input value={deckForm.name} onChange={(event) => updateDeckForm("name", event.target.value)} />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Client</span>
+                    <Input
+                      value={deckForm.clientName}
+                      onChange={(event) => updateDeckForm("clientName", event.target.value)}
+                      placeholder="Aspen"
+                    />
+                  </label>
+                  <SelectField
+                    label="Content type"
+                    value={deckForm.deckContentType}
+                    options={deckContentTypes}
+                    onChange={(value) => updateDeckForm("deckContentType", value)}
+                  />
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Industry</span>
+                    <Input
+                      value={deckForm.industry}
+                      onChange={(event) => updateDeckForm("industry", event.target.value)}
+                      placeholder="Insurance"
+                    />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Domain</span>
+                    <Input
+                      value={deckForm.domain}
+                      onChange={(event) => updateDeckForm("domain", event.target.value)}
+                      placeholder="Enterprise transformation"
+                    />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Platform</span>
+                    <Input
+                      value={deckForm.platform}
+                      onChange={(event) => updateDeckForm("platform", event.target.value)}
+                      placeholder="Guidewire Cloud"
+                    />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Archetype</span>
+                    <Input
+                      value={deckForm.proposalArchetype}
+                      onChange={(event) => updateDeckForm("proposalArchetype", event.target.value)}
+                      placeholder="Core Implementation"
+                    />
+                  </label>
+                  <label className="space-y-2">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Offering</span>
+                    <Input
+                      value={deckForm.offering}
+                      onChange={(event) => updateDeckForm("offering", event.target.value)}
+                      placeholder="ClaimCenter upgrade"
+                    />
+                  </label>
+                  <SelectField
+                    label="Evidence type"
+                    value={deckForm.reusableEvidenceType}
+                    options={reusableEvidenceTypes}
+                    onChange={(value) => updateDeckForm("reusableEvidenceType", value)}
+                  />
+                  <SelectField
+                    label="Confidentiality"
+                    value={deckForm.confidentiality}
+                    options={confidentialityLevels}
+                    onChange={(value) => updateDeckForm("confidentiality", value)}
+                  />
+                  <SelectField
+                    label="Deck status"
+                    value={deckForm.approvalStatus}
+                    options={approvalStatuses}
+                    onChange={(value) => updateDeckForm("approvalStatus", value as ApprovalStatus)}
+                  />
+                  <label className="space-y-2 md:col-span-2 xl:col-span-4">
+                    <span className="text-xs font-medium uppercase text-muted-foreground">Implementation context</span>
+                    <Textarea
+                      value={deckForm.implementationContext}
+                      onChange={(event) => updateDeckForm("implementationContext", event.target.value)}
+                      className="min-h-28"
+                      placeholder="Tier 1 insurer, Guidewire Cloud migration, billing integration, regional scope..."
+                    />
+                  </label>
+                </div>
+              </div>
+            ) : null}
+
+
+          </section>
+        ) : null}
       </div>
     </div>
   );

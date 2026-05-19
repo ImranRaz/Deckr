@@ -1,4 +1,4 @@
-import { PageHeader } from "@/components/page-header";
+import { PageHeader, pageContentClass } from "@/components/page-header";
 import { LiveCatalogWorkspace } from "@/components/live-catalog-workspace";
 
 export default function CatalogPage() {
@@ -9,7 +9,7 @@ export default function CatalogPage() {
         title="Slide gallery"
         description="Slide-level assets are first-class records with metadata, approval state, and source context."
       />
-      <div className="p-5 sm:p-6">
+      <div className={pageContentClass}>
         <LiveCatalogWorkspace />
       </div>
     </div>

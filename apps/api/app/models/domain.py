@@ -92,6 +92,7 @@ class SlideAsset(Base):
     confidence_score: Mapped[float | None] = mapped_column(Float)
     classification_reason: Mapped[str | None] = mapped_column(Text)
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    hidden_from_gallery: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     proposal_archetype: Mapped[str | None] = mapped_column(String(120))
     domain: Mapped[str | None] = mapped_column(String(120))
     platform: Mapped[str | None] = mapped_column(String(120))

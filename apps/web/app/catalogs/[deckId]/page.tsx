@@ -1,5 +1,5 @@
 import { LiveCatalogDetail } from "@/components/live-catalog-detail";
-import { PageHeader } from "@/components/page-header";
+import { PageHeader, pageContentClass } from "@/components/page-header";
 
 export default async function CatalogDetailPage({
   params
@@ -15,7 +15,7 @@ export default async function CatalogDetailPage({
         title="Uploaded deck catalog"
         description="Review slides from an uploaded source deck and download the original file."
       />
-      <div className="p-5 sm:p-6">
+      <div className={pageContentClass}>
         <LiveCatalogDetail deckId={deckId} />
       </div>
     </div>

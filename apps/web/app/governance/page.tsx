@@ -1,5 +1,5 @@
 import { LiveGovernanceTable } from "@/components/live-governance-table";
-import { PageHeader } from "@/components/page-header";
+import { PageHeader, pageContentClass } from "@/components/page-header";
 
 export default function GovernancePage() {
   return (
@@ -9,7 +9,7 @@ export default function GovernancePage() {
         title="Slide approval queue"
         description="Review asset status, editability, restrictions, and reuse before proposal composition."
       />
-      <div className="p-5 sm:p-6">
+      <div className={pageContentClass}>
         <LiveGovernanceTable />
       </div>
     </div>

@@ -43,6 +43,7 @@ export async function fetchAssets(params?: {
   taxonomyCategory?: string;
   approvalStatus?: string;
   includeContent?: boolean;
+  includeHidden?: boolean;
   limit?: number;
   offset?: number;
 }) {
@@ -55,6 +56,7 @@ export async function fetchAssets(params?: {
     searchParams.set("approval_status", params.approvalStatus);
   }
   if (params?.includeContent) searchParams.set("include_content", "true");
+  if (params?.includeHidden) searchParams.set("include_hidden", "true");
   if (params?.limit) searchParams.set("limit", String(params.limit));
   if (params?.offset) searchParams.set("offset", String(params.offset));
   const queryString = searchParams.toString();
@@ -90,6 +92,7 @@ export async function updateAssetMetadata(
       | "confidenceScore"
       | "classificationReason"
       | "needsReview"
+      | "hiddenFromGallery"
       | "proposalArchetype"
       | "domain"
       | "platform"

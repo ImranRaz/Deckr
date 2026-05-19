@@ -39,6 +39,7 @@ class SlideAssetRead(DeckrModel):
     confidence_score: float | None = None
     classification_reason: str | None = None
     needs_review: bool = False
+    hidden_from_gallery: bool = False
     proposal_archetype: str | None = None
     domain: str | None = None
     platform: str | None = None
@@ -60,6 +61,7 @@ class SlideAssetUpdate(DeckrModel):
     confidence_score: float | None = None
     classification_reason: str | None = None
     needs_review: bool | None = None
+    hidden_from_gallery: bool | None = None
     proposal_archetype: str | None = None
     domain: str | None = None
     platform: str | None = None
@@ -92,6 +94,7 @@ class AssetFacetsRead(DeckrModel):
 
 class AssetQuery(DeckrModel):
     query: str | None = None
+    include_hidden: bool = False
     taxonomy_category: str | None = None
     slide_type: str | None = None
     solution_plan_layer: str | None = None

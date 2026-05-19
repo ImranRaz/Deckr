@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Check, Download, Loader2, Plus, ShieldCheck } from "lucide-react";
+import { Check, Download, Loader2, Pencil, Plus, ShieldCheck } from "lucide-react";
+
+import { buildAdminSlideUrl } from "@/lib/admin-url";
 
 import { useSlideBasket } from "@/components/catalog-basket";
 import { assetClientLabel, assetDisplayLabel, SlidePreview } from "@/components/slide-card";
@@ -51,7 +54,7 @@ export function LiveAssetDetail({ assetId }: { assetId: string }) {
       <section className="min-w-0">
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold">{displayLabel}</h2>
+            <h2 className="text-base font-semibold">{displayLabel}</h2>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {assetClientLabel(asset)} / Source slide {asset.slideNumber}
             </p>
@@ -82,7 +85,16 @@ export function LiveAssetDetail({ assetId }: { assetId: string }) {
       </section>
       <aside className="space-y-5 border-l border-border pl-6">
         <div>
-          <h2 className="text-sm font-semibold">Metadata</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold">Metadata</h2>
+            <Link
+              href={buildAdminSlideUrl(asset.sourceDeckId, asset.id)}
+              className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Pencil className="h-3 w-3" aria-hidden />
+              Edit
+            </Link>
+          </div>
           <div className="mt-4 flex flex-wrap gap-2">
             {asset.taxonomyCategory ? <Badge>{asset.taxonomyCategory}</Badge> : null}
             {asset.proposalArchetype ? <Badge>{asset.proposalArchetype}</Badge> : null}

@@ -43,6 +43,7 @@ def list_assets(
     domain: str | None = None,
     platform: str | None = None,
     approval_status: ApprovalStatus | None = None,
+    include_hidden: bool = False,
     include_content: bool = False,
     limit: int = Query(default=40, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
@@ -58,6 +59,7 @@ def list_assets(
         domain=domain,
         platform=platform,
         approval_status=approval_status,
+        include_hidden=include_hidden,
         limit=limit,
         offset=offset,
     )
