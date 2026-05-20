@@ -1,17 +1,54 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Archive, Check, ImageIcon, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Archive, Check, GripVertical, ImageIcon, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 
 import { CollectionExportPanel } from "@/components/collection-export-panel";
+import { GallerySizeControl } from "@/components/gallery-size-control";
 import { RenameCollectionDialog } from "@/components/rename-collection-dialog";
 import { UploadedCatalogsWorkspace } from "@/components/uploaded-catalogs-workspace";
-import { assetDisplayLabel, SlideCard, SlideThumbnail } from "@/components/slide-card";
+import { collectionPreviewPaths, SidebarStackedThumbnails } from "@/components/deck-catalog-card";
+import { assetDisplayLabel, SlideCard } from "@/components/slide-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { createCollection, deleteCollection, fetchCollections, removeCollectionItem, updateCollection } from "@/lib/api";
+import {
+  createCollection,
+  deleteCollection,
+  fetchCollections,
+  removeCollectionItem,
+  reorderCollectionItems,
+  updateCollection
+} from "@/lib/api";
+import {
+  type GalleryTileSize,
+  galleryGridClass,
+  readStoredCollectionGallerySize,
+  slideCardIsCompact,
+  slideCardUsesDense,
+  storeCollectionGallerySize
+} from "@/lib/gallery-size";
 import type { ApiCollection, CollectionItem, SlideAsset } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 
@@ -37,6 +74,11 @@ export function LiveCollectionsWorkspace({
   const [message, setMessage] = useState("Loading collections");
   const [busy, setBusy] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [gallerySize, setGallerySize] = useState<GalleryTileSize>("large");
+
+  useEffect(() => {
+    setGallerySize(readStoredCollectionGallerySize());
+  }, []);
 
   async function refresh() {
     setBusy(true);
@@ -150,6 +192,46 @@ export function LiveCollectionsWorkspace({
     }
   }
 
+  function handleGallerySizeChange(size: GalleryTileSize) {
+    setGallerySize(size);
+    storeCollectionGallerySize(size);
+  }
+
+  async function handleReorder(itemIds: string[]) {
+    if (!selectedCollection) return;
+
+    const previousCollections = collections;
+    const itemsById = new Map(selectedCollection.items.map((item) => [item.id, item]));
+
+    setCollections((current) =>
+      current.map((collection) =>
+        collection.id === selectedCollection.id
+          ? {
+              ...collection,
+              items: itemIds
+                .map((id, index) => {
+                  const item = itemsById.get(id);
+                  return item ? { ...item, position: index + 1 } : null;
+                })
+                .filter((item): item is CollectionItem => item !== null)
+            }
+          : collection
+      )
+    );
+
+    setBusy(true);
+    try {
+      const collection = await reorderCollectionItems(selectedCollection.id, itemIds);
+      setCollections((current) => current.map((item) => (item.id === collection.id ? collection : item)));
+      setMessage("Slide order updated");
+    } catch {
+      setCollections(previousCollections);
+      setMessage("Could not save slide order.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleRemove(itemId: string) {
     if (!selectedCollection) {
       setMessage("Select a collection before removing items.");
@@ -258,8 +340,16 @@ export function LiveCollectionsWorkspace({
             <p className="mt-1 text-sm text-muted-foreground">
               {orderedItems.length} selected slide asset{orderedItems.length === 1 ? "" : "s"}
             </p>
+            {orderedItems.length > 0 ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Hover a slide for preview, remove, and reorder. PowerPoint export follows this sequence.
+              </p>
+            ) : null}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {orderedItems.length > 0 ? (
+              <GallerySizeControl value={gallerySize} onChange={handleGallerySizeChange} />
+            ) : null}
             <Button variant="outline" onClick={refresh} disabled={busy}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Refresh
@@ -272,22 +362,17 @@ export function LiveCollectionsWorkspace({
             ) : null}
           </div>
         </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          {orderedItems.map((item, index) =>
-            item.slideAsset ? (
-              <CollectionSlideItem
-                key={item.id}
-                item={item}
-                asset={item.slideAsset}
-                fallbackPreview={index === 0 && !selectedCollection?.previewSlideAssetId}
-                isPreview={selectedCollection?.previewSlideAssetId === item.slideAssetId}
-                busy={busy}
-                onSetPreview={() => void handleSetPreview(item.slideAssetId)}
-                onRemove={() => void handleRemove(item.id)}
-              />
-            ) : null
-          )}
-        </div>
+        {orderedItems.length > 0 ? (
+          <CollectionSlidesGrid
+            items={orderedItems}
+            collection={selectedCollection}
+            gallerySize={gallerySize}
+            busy={busy}
+            onReorder={(itemIds) => void handleReorder(itemIds)}
+            onSetPreview={(slideAssetId) => void handleSetPreview(slideAssetId)}
+            onRemove={(itemId) => void handleRemove(itemId)}
+          />
+        ) : null}
         {!orderedItems.length ? (
           <div className="rounded-md border border-dashed border-border bg-surface p-8 text-center text-sm text-muted-foreground">
             This collection is empty. Add slides from the catalog basket.
@@ -372,8 +457,8 @@ function CollectionListItem({
   return (
     <div
       className={cn(
-        "w-full rounded-xl border bg-surface p-3 text-left transition hover:bg-muted/40 hover:border-foreground/25",
-        selected ? "border-foreground" : "border-border"
+        "w-full rounded-xl border border-border p-3 text-left transition",
+        selected ? "bg-muted" : "bg-surface hover:bg-muted/40"
       )}
     >
       <div className="flex items-start gap-3">
@@ -382,13 +467,10 @@ function CollectionListItem({
           onClick={onSelect}
           className="shrink-0 text-left"
         >
-          {previewAsset ? (
-            <SlideThumbnail asset={previewAsset} frame={false} className="h-[72px] w-32 rounded-lg" />
-          ) : (
-            <div className="flex h-[72px] w-32 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-              <Archive className="h-4 w-4" aria-hidden="true" />
-            </div>
-          )}
+          <SidebarStackedThumbnails
+            paths={collectionPreviewPaths(collection)}
+            slideCount={collection.items.length}
+          />
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-3">
@@ -431,50 +513,247 @@ function CollectionListItem({
   );
 }
 
-function CollectionSlideItem({
+function CollectionSlidesGrid({
+  items,
+  collection,
+  gallerySize,
+  busy,
+  onReorder,
+  onSetPreview,
+  onRemove
+}: {
+  items: CollectionItem[];
+  collection?: ApiCollection;
+  gallerySize: GalleryTileSize;
+  busy: boolean;
+  onReorder: (itemIds: string[]) => void;
+  onSetPreview: (slideAssetId: string) => void;
+  onRemove: (itemId: string) => void;
+}) {
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const itemIds = useMemo(() => items.map((item) => item.id), [items]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  const dense = slideCardUsesDense(gallerySize);
+  const compact = slideCardIsCompact(gallerySize);
+  const activeItem = activeId ? items.find((item) => item.id === activeId) : undefined;
+  const activeAsset = activeItem?.slideAsset;
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveId(String(event.active.id));
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    setActiveId(null);
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = itemIds.indexOf(String(active.id));
+    const newIndex = itemIds.indexOf(String(over.id));
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+
+    onReorder(arrayMove(items, oldIndex, newIndex).map((item) => item.id));
+  }
+
+  function handleDragCancel() {
+    setActiveId(null);
+  }
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={handleDragCancel}
+    >
+      <SortableContext items={itemIds} strategy={rectSortingStrategy}>
+        <div className={cn(galleryGridClass(gallerySize), "items-stretch")}>
+          {items.map((item, index) =>
+            item.slideAsset ? (
+              <SortableCollectionSlide
+                key={item.id}
+                item={item}
+                asset={item.slideAsset}
+                activeId={activeId}
+                fallbackPreview={index === 0 && !collection?.previewSlideAssetId}
+                isPreview={collection?.previewSlideAssetId === item.slideAssetId}
+                busy={busy}
+                dense={dense}
+                compact={compact}
+                onSetPreview={() => onSetPreview(item.slideAssetId)}
+                onRemove={() => onRemove(item.id)}
+              />
+            ) : null
+          )}
+        </div>
+      </SortableContext>
+      <DragOverlay dropAnimation={{ duration: 180, easing: "ease-out" }}>
+        {activeAsset ? (
+          <div className="w-[min(100%,18rem)] rotate-1 scale-[1.02] cursor-grabbing rounded-lg shadow-panel ring-2 ring-accent/30">
+            <SlideCard asset={activeAsset} dense={dense} compact={compact} hideStatus />
+          </div>
+        ) : null}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+function SortableCollectionSlide({
   item,
   asset,
+  activeId,
   fallbackPreview,
   isPreview,
   busy,
+  dense,
+  compact,
   onSetPreview,
   onRemove
 }: {
   item: CollectionItem;
   asset: SlideAsset;
+  activeId: string | null;
   fallbackPreview: boolean;
   isPreview: boolean;
   busy: boolean;
+  dense: boolean;
+  compact: boolean;
+  onSetPreview: () => void;
+  onRemove: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging, isOver } =
+    useSortable({ id: item.id, disabled: busy });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition
+  };
+
+  const showInsertMarker = Boolean(activeId && isOver && activeId !== item.id);
+
+  return (
+    <div ref={setNodeRef} style={style} className="relative touch-none">
+      {showInsertMarker ? (
+        <div
+          className="pointer-events-none absolute inset-y-3 -left-1 z-30 w-0.5 rounded-full bg-accent shadow-[0_0_0_1px_hsl(var(--accent))]"
+          aria-hidden
+        />
+      ) : null}
+      <CollectionSlideItem
+        asset={asset}
+        fallbackPreview={fallbackPreview}
+        isPreview={isPreview}
+        busy={busy}
+        dense={dense}
+        compact={compact}
+        isDragging={isDragging}
+        dragHandleRef={setActivatorNodeRef}
+        dragListeners={listeners}
+        dragAttributes={attributes}
+        onSetPreview={onSetPreview}
+        onRemove={onRemove}
+      />
+    </div>
+  );
+}
+
+function CollectionSlideItem({
+  asset,
+  fallbackPreview,
+  isPreview,
+  busy,
+  dense,
+  compact,
+  isDragging,
+  dragHandleRef,
+  dragListeners,
+  dragAttributes,
+  onSetPreview,
+  onRemove
+}: {
+  asset: SlideAsset;
+  fallbackPreview: boolean;
+  isPreview: boolean;
+  busy: boolean;
+  dense: boolean;
+  compact: boolean;
+  isDragging: boolean;
+  dragHandleRef: (element: HTMLElement | null) => void;
+  dragListeners: DraggableSyntheticListeners;
+  dragAttributes: DraggableAttributes;
   onSetPreview: () => void;
   onRemove: () => void;
 }) {
   const preview = fallbackPreview || isPreview;
+  const actionButtonClass = dense
+    ? "inline-flex h-7 w-7 items-center justify-center rounded-full border shadow-panel backdrop-blur transition"
+    : "inline-flex h-8 w-8 items-center justify-center rounded-full border shadow-panel backdrop-blur transition";
 
   return (
-    <div className="group/slide relative">
-      <SlideCard asset={asset} />
-      <button
+    <div className={cn("group/collection-slide relative rounded-lg", isDragging && "opacity-35")}>
+      <SlideCard asset={asset} dense={dense} compact={compact} hideStatus />
+      <div
         className={cn(
-          "absolute left-3 top-3 inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium shadow-panel transition",
-          preview
-            ? "border-accent bg-accent text-accent-foreground"
-            : "border-border bg-surface/95 text-muted-foreground backdrop-blur hover:bg-muted hover:text-foreground"
+          "absolute inset-x-0 top-0 z-20 aspect-[16/9] transition-opacity duration-150",
+          "pointer-events-none opacity-0",
+          "group-hover/collection-slide:pointer-events-auto group-hover/collection-slide:opacity-100",
+          "focus-within:pointer-events-auto focus-within:opacity-100",
+          isDragging && "!pointer-events-none !opacity-0"
         )}
-        onClick={onSetPreview}
-        disabled={busy || preview}
-        aria-label={`Use ${assetDisplayLabel(asset)} as collection preview`}
       >
-        {preview ? <Check className="h-3.5 w-3.5" /> : <ImageIcon className="h-3.5 w-3.5" />}
-        Preview
-      </button>
-      <button
-        className="absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface/95 text-muted-foreground shadow-control backdrop-blur transition hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-        onClick={onRemove}
-        disabled={busy}
-        aria-label={`Remove ${assetDisplayLabel(asset)}`}
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
+        <button
+          type="button"
+          ref={dragHandleRef}
+          {...dragListeners}
+          {...dragAttributes}
+          disabled={busy}
+          className={cn(
+            "absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 cursor-grab items-center gap-1.5 rounded-full border border-border",
+            "bg-surface/95 px-2.5 py-1.5 text-xs font-medium text-foreground shadow-panel backdrop-blur",
+            "transition active:cursor-grabbing hover:bg-muted",
+            "disabled:cursor-not-allowed disabled:opacity-50"
+          )}
+          aria-label={`Drag ${assetDisplayLabel(asset)} to reorder`}
+          title="Drag to reorder"
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+          {null}
+        </button>
+        <button
+          type="button"
+          className={cn(
+            actionButtonClass,
+            "absolute left-2 top-2 z-20",
+            preview
+              ? "border-accent bg-accent text-accent-foreground"
+              : "border-border bg-surface/95 text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+          onClick={onSetPreview}
+          disabled={busy || preview}
+          aria-label={`Use ${assetDisplayLabel(asset)} as collection preview`}
+          title="Set as collection preview"
+        >
+          {preview ? <Check className="h-3.5 w-3.5" /> : <ImageIcon className="h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          className={cn(
+            actionButtonClass,
+            "absolute right-2 top-2 z-20 border-border bg-surface/95 text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+          onClick={onRemove}
+          disabled={busy}
+          aria-label={`Remove ${assetDisplayLabel(asset)}`}
+          title="Remove from collection"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
     </div>
   );
 }

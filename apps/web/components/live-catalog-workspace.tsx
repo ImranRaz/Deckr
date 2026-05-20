@@ -329,7 +329,7 @@ export function LiveCatalogWorkspace() {
       </div>
 
       {browseMode === "decks" && catalogs.length ? (
-        <div className={galleryGridClass(gallerySize)}>
+        <div className={cn(galleryGridClass(gallerySize), "items-stretch")}>
           {catalogs.map((catalog) => (
             <DeckCatalogCard key={catalog.id} catalog={catalog} gallerySize={gallerySize} />
           ))}

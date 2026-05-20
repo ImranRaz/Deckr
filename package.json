@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "npm run dev --workspace apps/web",
     "build": "npm run build --workspace apps/web",
+    "start": "npm run start --workspace apps/web",
+    "clean": "npm run clean --workspace apps/web",
     "lint": "npm run lint --workspace apps/web",
     "typecheck": "npm run typecheck --workspace apps/web",
     "api:dev": "uvicorn app.main:app --app-dir apps/api --reload --host 127.0.0.1 --port 8000"

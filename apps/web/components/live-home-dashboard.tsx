@@ -4,39 +4,53 @@ import Link from "next/link";
 import { ArrowRight, Boxes, FolderKanban, Library, UploadCloud } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import {
+  catalogPreviewPaths,
+  collectionPreviewPaths,
+  CompactStackedThumbnails
+} from "@/components/deck-catalog-card";
 import { MetricStrip } from "@/components/metric-strip";
 import { Badge } from "@/components/ui/badge";
-import { fetchAssets, fetchCollections, fetchPursuits, fetchUploadHistory } from "@/lib/api";
-import type { ApiCollection, Pursuit, SlideAsset, UploadHistory } from "@/lib/types";
+import { fetchAssets, fetchCatalogs, fetchCollections, fetchPursuits, fetchUploadHistory } from "@/lib/api";
+import type { ApiCollection, CatalogSummary, Pursuit, SlideAsset, UploadHistory } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
+
+function catalogForUpload(upload: UploadHistory, catalogs: CatalogSummary[]): CatalogSummary | undefined {
+  return (
+    catalogs.find((catalog) => catalog.sourceFileId === upload.sourceFileId) ??
+    (upload.sourceDeckId ? catalogs.find((catalog) => catalog.id === upload.sourceDeckId) : undefined)
+  );
+}
 
 export function LiveHomeDashboard() {
   const [assets, setAssets] = useState<SlideAsset[]>([]);
   const [uploads, setUploads] = useState<UploadHistory[]>([]);
+  const [catalogs, setCatalogs] = useState<CatalogSummary[]>([]);
   const [collections, setCollections] = useState<ApiCollection[]>([]);
   const [pursuits, setPursuits] = useState<Pursuit[]>([]);
-  const [message, setMessage] = useState("Loading live workspace");
 
   useEffect(() => {
     async function load() {
       try {
-        const [assetResponse, uploadResponse, collectionResponse, pursuitResponse] = await Promise.all([
-          fetchAssets({ limit: 100 }),
-          fetchUploadHistory(),
-          fetchCollections(),
-          fetchPursuits()
-        ]);
+        const [assetResponse, uploadResponse, catalogResponse, collectionResponse, pursuitResponse] =
+          await Promise.all([
+            fetchAssets({ limit: 100 }),
+            fetchUploadHistory(),
+            fetchCatalogs({ limit: 50 }),
+            fetchCollections(),
+            fetchPursuits()
+          ]);
         setAssets(assetResponse.items);
         setUploads(uploadResponse);
+        setCatalogs(catalogResponse.items);
         setCollections(collectionResponse);
         setPursuits(pursuitResponse);
-        setMessage("Live workspace data");
       } catch {
         setAssets([]);
         setUploads([]);
+        setCatalogs([]);
         setCollections([]);
         setPursuits([]);
-        setMessage("API unavailable. Start the backend to see live workspace data.");
       }
     }
 
@@ -50,7 +64,6 @@ export function LiveHomeDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-end text-sm text-muted-foreground">{message}</div>
       <MetricStrip
         items={[
           { label: "Slide assets", value: String(assets.length), detail: `${approvedCount} approved` },
@@ -72,17 +85,29 @@ export function LiveHomeDashboard() {
             </Link>
           </div>
           <div className="divide-y divide-border">
-            {uploads.map((upload) => (
-              <div key={upload.sourceFileId} className="flex items-center justify-between gap-3 py-3">
-                <div>
-                  <div className="text-sm font-medium">{upload.clientName ? `${upload.clientName} deck` : upload.originalName}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {upload.slideCount} slides / {formatDate(upload.createdAt)}
+            {uploads.map((upload) => {
+              const catalog = catalogForUpload(upload, catalogs);
+              const previewPaths = catalog ? catalogPreviewPaths(catalog) : [];
+              const href = upload.sourceDeckId ? `/catalogs/${upload.sourceDeckId}` : "/uploads";
+              const label = upload.clientName ? `${upload.clientName} deck` : upload.originalName;
+
+              return (
+                <Link
+                  key={upload.sourceFileId}
+                  href={href}
+                  className="flex items-center gap-3 py-3 transition hover:bg-muted/30"
+                >
+                  <CompactStackedThumbnails paths={previewPaths} slideCount={upload.slideCount} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{label}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {upload.slideCount} slides / {formatDate(upload.createdAt)}
+                    </div>
                   </div>
-                </div>
-                <Badge tone="green">{upload.processingStatus}</Badge>
-              </div>
-            ))}
+                  <Badge tone="green">{upload.processingStatus}</Badge>
+                </Link>
+              );
+            })}
             {!uploads.length ? (
               <div className="py-8 text-center text-sm text-muted-foreground">
                 No uploads yet. Start with a PPTX deck.
@@ -127,21 +152,29 @@ export function LiveHomeDashboard() {
           </Link>
         </div>
         <div className="divide-y divide-border">
-          {collections.map((collection) => (
-            <Link
-              key={collection.id}
-              href={`/collections/${collection.id}`}
-              className="flex items-center justify-between gap-3 py-3 transition hover:text-muted-foreground"
-            >
-              <div>
-                <div className="text-sm font-medium">{collection.name}</div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  {collection.items.length} slides / Updated {formatDate(collection.updatedAt)}
+          {collections.map((collection) => {
+            const previewPaths = collectionPreviewPaths(collection);
+
+            return (
+              <Link
+                key={collection.id}
+                href={`/collections/${collection.id}`}
+                className="flex items-center gap-3 py-3 transition hover:bg-muted/30"
+              >
+                <CompactStackedThumbnails
+                  paths={previewPaths}
+                  slideCount={collection.items.length}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{collection.name}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    {collection.items.length} slides / Updated {formatDate(collection.updatedAt)}
+                  </div>
                 </div>
-              </div>
-              <ArrowRight className="h-4 w-4 text-muted-foreground" />
-            </Link>
-          ))}
+                <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </Link>
+            );
+          })}
           {!collections.length ? (
             <div className="py-8 text-center text-sm text-muted-foreground">
               No collections yet. Add slides from the catalog basket.

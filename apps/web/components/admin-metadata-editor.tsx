@@ -1011,10 +1011,10 @@ export function AdminMetadataEditor() {
               type="button"
               onClick={openDeckDefaults}
               className={cn(
-                "mt-3 w-full rounded-lg border p-3 text-left transition",
+                "mt-3 w-full rounded-lg border border-border p-3 text-left transition",
                 deckEditorOpen && !selectedId
-                  ? "border-foreground bg-muted"
-                  : "border-border bg-surface hover:border-foreground/25 hover:bg-muted/40"
+                  ? "bg-muted"
+                  : "bg-surface hover:bg-muted/40"
               )}
             >
               <div className="text-xs font-medium text-muted-foreground">Deck defaults</div>
@@ -1053,11 +1053,9 @@ export function AdminMetadataEditor() {
                     type="button"
                     onClick={() => selectSlide(asset.id)}
                     className={cn(
-                      "flex w-full gap-2 rounded-lg border p-2 text-left transition",
+                      "flex w-full gap-2 rounded-lg border border-border p-2 text-left transition",
                       asset.hiddenFromGallery && "opacity-60",
-                      isActive
-                        ? "border-foreground bg-muted"
-                        : "border-border bg-surface hover:border-foreground/25 hover:bg-muted/40"
+                      isActive ? "bg-muted" : "bg-surface hover:bg-muted/40"
                     )}
                   >
                     <SlideMiniature asset={asset} />

@@ -494,6 +494,24 @@ class CatalogService:
         self.db.refresh(item)
         return item
 
+    def reorder_collection_items(self, collection_id: str, item_ids: list[str]) -> Collection | None:
+        collection = self.get_collection(collection_id)
+        if collection is None:
+            return None
+
+        existing_ids = {item.id for item in collection.items}
+        if len(item_ids) != len(existing_ids) or set(item_ids) != existing_ids:
+            return None
+
+        items_by_id = {item.id: item for item in collection.items}
+        for position, item_id in enumerate(item_ids, start=1):
+            items_by_id[item_id].position = position
+
+        collection.updated_at = datetime.now(UTC)
+        self.db.commit()
+        self.db.refresh(collection)
+        return collection
+
     def remove_collection_item(self, collection_id: str, item_id: str) -> bool:
         collection = self.get_collection(collection_id)
         if collection is None:

@@ -4,13 +4,18 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, Layers3, Loader2, Search } from "lucide-react";
 
-import { catalogDisplayName, catalogSubtitle } from "@/components/deck-catalog-card";
-import { ApprovalBadge, SlideCard, SlideThumbnail } from "@/components/slide-card";
+import {
+  catalogDisplayName,
+  catalogPreviewPaths,
+  catalogSubtitle,
+  SidebarStackedThumbnails
+} from "@/components/deck-catalog-card";
+import { ApprovalBadge, SlideCard } from "@/components/slide-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { downloadCatalog, fetchCatalog, fetchCatalogs } from "@/lib/api";
-import type { CatalogDetail, CatalogSummary, SlideAsset } from "@/lib/types";
+import type { CatalogDetail, CatalogSummary } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 
 export function UploadedCatalogsWorkspace({
@@ -215,25 +220,19 @@ function CatalogListItem({
   selected: boolean;
   onSelect: () => void;
 }) {
-  const previewAsset = previewAssetFromCatalog(catalog);
+  const previewPaths = catalogPreviewPaths(catalog);
   const subtitle = catalogSubtitle(catalog);
 
   return (
     <div
       className={cn(
-        "w-full rounded-xl border bg-surface p-3 text-left transition hover:border-foreground/25 hover:bg-muted/40",
-        selected ? "border-foreground" : "border-border"
+        "w-full rounded-xl border border-border p-3 text-left transition",
+        selected ? "bg-muted" : "bg-surface hover:bg-muted/40"
       )}
     >
       <div className="flex items-start gap-3">
         <button type="button" onClick={onSelect} className="shrink-0 text-left">
-          {previewAsset ? (
-            <SlideThumbnail asset={previewAsset} frame={false} className="h-[72px] w-32 rounded-lg" />
-          ) : (
-            <div className="flex h-[72px] w-32 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-              <Layers3 className="h-4 w-4" aria-hidden="true" />
-            </div>
-          )}
+          <SidebarStackedThumbnails paths={previewPaths} slideCount={catalog.slideCount} />
         </button>
         <div className="min-w-0 flex-1">
           <button type="button" onClick={onSelect} className="block w-full text-left">
@@ -257,27 +256,4 @@ function CatalogListItem({
       </div>
     </div>
   );
-}
-
-function previewAssetFromCatalog(catalog: CatalogSummary): SlideAsset | null {
-  const thumbnailPath =
-    catalog.previewThumbnailPath ?? catalog.previewSlideThumbnails[0] ?? null;
-  if (!thumbnailPath) return null;
-  return {
-    id: catalog.id,
-    sourceDeckId: catalog.id,
-    slideNumber: 1,
-    title: catalogDisplayName(catalog),
-    summary: "",
-    extractedText: "",
-    thumbnailPath,
-    needsReview: false,
-    hiddenFromGallery: false,
-    tags: [],
-    editabilityScore: "Medium",
-    approvalStatus: catalog.approvalStatus,
-    reuseCount: 0,
-    createdAt: catalog.createdAt,
-    updatedAt: catalog.updatedAt
-  };
 }

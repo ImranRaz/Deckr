@@ -114,7 +114,8 @@ export function SlideCard({
   selected,
   onAdd,
   dense = false,
-  compact = false
+  compact = false,
+  hideStatus = false
 }: {
   asset: SlideAsset;
   selected?: boolean;
@@ -122,6 +123,7 @@ export function SlideCard({
   dense?: boolean;
   /** Hides subtitle and tightens metadata (used at smallest gallery size). */
   compact?: boolean;
+  hideStatus?: boolean;
 }) {
   const displayLabel = assetDisplayLabel(asset);
   const subtitle = assetSubtitleLabel(asset);
@@ -196,7 +198,7 @@ export function SlideCard({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <ApprovalBadge status={asset.approvalStatus} />
+          {!hideStatus && <ApprovalBadge status={asset.approvalStatus} />}
           {!dense ? (
             <Link
               href={`/catalog/${asset.id}`}

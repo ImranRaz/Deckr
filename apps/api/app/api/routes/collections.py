@@ -7,6 +7,7 @@ from app.schemas.domain import (
     CollectionItemCreate,
     CollectionItemMove,
     CollectionItemRead,
+    CollectionItemsReorder,
     CollectionRead,
     CollectionUpdate,
 )
@@ -77,6 +78,18 @@ def add_collection_item(
     if item is None:
         raise HTTPException(status_code=404, detail="Collection or slide asset not found.")
     return serialize_collection_item(item)
+
+
+@router.put("/{collection_id}/items/reorder", response_model=CollectionRead)
+def reorder_collection_items(
+    collection_id: str,
+    payload: CollectionItemsReorder,
+    catalog: CatalogService = Depends(get_catalog_service),
+) -> CollectionRead:
+    collection = catalog.reorder_collection_items(collection_id, payload.item_ids)
+    if collection is None:
+        raise HTTPException(status_code=400, detail="Invalid collection item order.")
+    return serialize_collection(collection)
 
 
 @router.patch("/{collection_id}/items/{item_id}", response_model=CollectionItemRead)

@@ -172,6 +172,13 @@ export async function removeCollectionItem(collectionId: string, itemId: string)
   }
 }
 
+export async function reorderCollectionItems(collectionId: string, itemIds: string[]) {
+  return apiJson<ApiCollection>(`/api/collections/${collectionId}/items/reorder`, {
+    method: "PUT",
+    body: JSON.stringify({ itemIds })
+  });
+}
+
 export async function fetchUploadHistory() {
   return apiJson<UploadHistory[]>("/api/upload/decks");
 }

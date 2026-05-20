@@ -59,7 +59,8 @@ export function SidebarProvider({
   ...props
 }: SidebarProviderProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
-  const open = controlledOpen ?? uncontrolledOpen;
+  const [hydrated, setHydrated] = useState(false);
+  const open = hydrated ? (controlledOpen ?? uncontrolledOpen) : defaultOpen;
   const state: SidebarState = open ? "expanded" : "collapsed";
 
   const setOpen = useCallback(
@@ -81,12 +82,13 @@ export function SidebarProvider({
   }, [setOpen]);
 
   useEffect(() => {
-    if (controlledOpen !== undefined) return;
-
-    const storedOpen = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
-    if (storedOpen !== null) {
-      setUncontrolledOpen(storedOpen === "true");
+    if (controlledOpen === undefined) {
+      const storedOpen = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (storedOpen !== null) {
+        setUncontrolledOpen(storedOpen === "true");
+      }
     }
+    setHydrated(true);
   }, [controlledOpen]);
 
   useEffect(() => {

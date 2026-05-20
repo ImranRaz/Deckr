@@ -12,13 +12,39 @@ import {
   type GalleryTileSize,
   deckCardContentSpacing,
   deckCardHideMetaBadges,
-  deckCardHideSubtitle,
   deckCardIsCompact,
   deckCardPadding,
   deckThumbnailStackPadding
 } from "@/lib/gallery-size";
-import type { CatalogSummary } from "@/lib/types";
+import type { ApiCollection, CatalogSummary } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
+
+export type StackedThumbnailSize = "compact" | "sidebar" | "gallery";
+
+export function catalogPreviewPaths(catalog: CatalogSummary): string[] {
+  if (catalog.previewSlideThumbnails.length) return catalog.previewSlideThumbnails;
+  return catalog.previewThumbnailPath ? [catalog.previewThumbnailPath] : [];
+}
+
+export function collectionPreviewPaths(collection: ApiCollection): string[] {
+  const orderedItems = [...collection.items].sort((a, b) => a.position - b.position);
+  const paths: string[] = [];
+
+  if (collection.previewSlideAssetId) {
+    const previewItem = orderedItems.find((item) => item.slideAssetId === collection.previewSlideAssetId);
+    const previewPath = previewItem?.slideAsset?.thumbnailPath;
+    if (previewPath) paths.push(previewPath);
+  }
+
+  for (const item of orderedItems) {
+    const path = item.slideAsset?.thumbnailPath;
+    if (!path || paths.includes(path)) continue;
+    paths.push(path);
+    if (paths.length >= 3) break;
+  }
+
+  return paths;
+}
 
 export function catalogDisplayName(catalog: CatalogSummary): string {
   const deckName = catalog.name?.trim();
@@ -48,11 +74,7 @@ export function DeckCatalogCard({
 }) {
   const [downloading, setDownloading] = useState(false);
   const compact = deckCardIsCompact(gallerySize);
-  const thumbnails = catalog.previewSlideThumbnails.length
-    ? catalog.previewSlideThumbnails
-    : catalog.previewThumbnailPath
-      ? [catalog.previewThumbnailPath]
-      : [];
+  const thumbnails = catalogPreviewPaths(catalog);
 
   async function handleDownload(event: React.MouseEvent) {
     event.preventDefault();
@@ -67,54 +89,53 @@ export function DeckCatalogCard({
 
   const content = (
     <>
-      <DeckStackedThumbnails paths={thumbnails} slideCount={catalog.slideCount} gallerySize={gallerySize} />
-      <div className={deckCardContentSpacing(gallerySize)}>
+      <StackedThumbnails
+        paths={thumbnails}
+        slideCount={catalog.slideCount}
+        size="gallery"
+        gallerySize={gallerySize}
+      />
+      <div className={cn(deckCardContentSpacing(gallerySize), "flex min-h-0 flex-1 flex-col")}>
         <div
           className={cn(
-            "flex gap-2",
-            compact ? "flex-col items-start" : "items-start justify-between"
+            "flex shrink-0 gap-2",
+            compact ? "min-h-[2.5rem] flex-col items-start" : "min-h-[2.75rem] items-start justify-between"
           )}
         >
-          <div className="min-w-0 flex-1">
-            <h3
-              className={cn(
-                "font-semibold leading-snug text-foreground",
-                compact ? "line-clamp-2 text-xs" : "truncate text-sm"
-              )}
-            >
-              {catalogDisplayName(catalog)}
-            </h3>
-            {!deckCardHideSubtitle(gallerySize) ? (
-              <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{catalogSubtitle(catalog)}</p>
-            ) : null}
-          </div>
+          <h3
+            className={cn(
+              "min-w-0 flex-1 font-semibold leading-snug text-foreground",
+              compact ? "line-clamp-2 text-xs" : "line-clamp-2 text-sm"
+            )}
+          >
+            {catalogDisplayName(catalog)}
+          </h3>
           <ApprovalBadge status={catalog.approvalStatus} />
         </div>
 
         {!deckCardHideMetaBadges(gallerySize) ? (
-          <div className="flex flex-wrap gap-1.5">
-            <Badge tone="blue">
-              <Layers3 className="mr-1 h-3 w-3" />
-              {catalog.slideCount} slides
-            </Badge>
-            {catalog.clientName ? <Badge>{catalog.clientName}</Badge> : null}
-            {catalog.industry ? <Badge>{catalog.industry}</Badge> : null}
-          </div>
+          <>
+            <div className="flex h-6 shrink-0 items-center overflow-hidden">
+              <Badge tone="blue" className="max-w-full truncate">
+                <Layers3 className="mr-1 h-3 w-3 shrink-0" />
+                {catalog.slideCount} slides
+              </Badge>
+            </div>
+            <p className="h-4 shrink-0 text-xs leading-4 text-muted-foreground">
+              {formatDate(catalog.createdAt)}
+            </p>
+          </>
         ) : (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="h-4 shrink-0 text-[11px] leading-4 text-muted-foreground">
             {catalog.slideCount} slides · {formatDate(catalog.createdAt)}
           </p>
         )}
-
-        {!deckCardHideMetaBadges(gallerySize) ? (
-          <p className="text-xs text-muted-foreground">{formatDate(catalog.createdAt)}</p>
-        ) : null}
 
         {showActions ? (
           <Button
             variant="outline"
             size={compact ? "sm" : "md"}
-            className={cn("w-full", compact && "mt-0.5 h-8 text-xs")}
+            className={cn("mt-auto w-full shrink-0", compact && "h-8 text-xs")}
             onClick={handleDownload}
             disabled={downloading}
           >
@@ -127,7 +148,7 @@ export function DeckCatalogCard({
   );
 
   const cardClassName = cn(
-    "block rounded-xl text-left transition hover:bg-muted/40",
+    "flex h-full flex-col rounded-xl text-left transition hover:bg-muted/40",
     deckCardPadding(gallerySize),
     selected && "ring-1 ring-foreground/20",
     className
@@ -148,6 +169,150 @@ export function DeckCatalogCard({
   );
 }
 
+function galleryStackStep(gallerySize: GalleryTileSize): number {
+  if (gallerySize === "small") return 4;
+  if (gallerySize === "medium") return 5;
+  return 6;
+}
+
+function layerStyle(
+  index: number,
+  size: StackedThumbnailSize,
+  maxOffset: number,
+  step: number,
+  showStack: boolean
+): import("react").CSSProperties {
+  if (size === "gallery") {
+    if (!showStack) {
+      return { left: 0, top: 0, right: 0, bottom: 0 };
+    }
+    const offset = index * step;
+    return {
+      left: offset,
+      top: offset,
+      right: maxOffset - offset,
+      bottom: maxOffset - offset
+    };
+  }
+
+  const offset = index * step;
+  return { left: offset, top: offset };
+}
+
+const STACK_Z = ["z-30", "z-20", "z-10"] as const;
+const STACK_SHADOW = ["shadow-md", "shadow-sm", "shadow-sm"] as const;
+
+export function StackedThumbnails({
+  paths,
+  slideCount,
+  size,
+  gallerySize = "large",
+  className
+}: {
+  paths: string[];
+  slideCount: number;
+  size: StackedThumbnailSize;
+  gallerySize?: GalleryTileSize;
+  className?: string;
+}) {
+  const showStack = slideCount > 1;
+  const layerCount = showStack ? 3 : paths.length ? 1 : 0;
+  const step = size === "gallery" ? galleryStackStep(gallerySize) : size === "sidebar" ? 6 : 5;
+  const maxOffset = step * 2;
+  const rounded = size === "compact" ? "rounded-md" : "rounded-lg";
+  const iconClass = size === "gallery" ? "h-5 w-5" : size === "sidebar" ? "h-4 w-4" : "h-3.5 w-3.5";
+
+  if (!layerCount) {
+    return (
+      <div
+        className={cn(
+          "flex shrink-0 items-center justify-center bg-muted text-muted-foreground",
+          rounded,
+          size === "compact" && "h-10 w-[4.75rem]",
+          size === "sidebar" && "h-[72px] w-32",
+          size === "gallery" && "aspect-[16/10] w-full",
+          className
+        )}
+      >
+        <Layers3 className={iconClass} aria-hidden="true" />
+      </div>
+    );
+  }
+
+  const layers = Array.from({ length: layerCount }, (_, index) => paths[index] ?? paths[0] ?? null);
+
+  const containerClass = cn(
+    "relative shrink-0",
+    size === "compact" && (showStack ? "h-[3.25rem] w-[6rem]" : "h-10 w-[4.75rem]"),
+    size === "sidebar" && (showStack ? "h-[84px] w-[8.5rem]" : "h-[72px] w-32"),
+    size === "gallery" && cn("w-full", showStack && deckThumbnailStackPadding(gallerySize)),
+    className
+  );
+
+  const cardClass = cn(
+    "absolute overflow-hidden bg-white",
+    rounded,
+    size === "compact" && "h-10 w-[4.75rem]",
+    size === "sidebar" && "h-[72px] w-32"
+  );
+
+  const stackArea = (
+    <>
+      {layers.map((path, index) => {
+        const isFront = index === 0;
+
+        return (
+          <div
+            key={`${path ?? "sheet"}-${index}`}
+            className={cn(
+              cardClass,
+              STACK_Z[index],
+              STACK_SHADOW[index],
+              !isFront && "brightness-[0.97]"
+            )}
+            style={layerStyle(index, size, maxOffset, step, showStack)}
+          >
+            {path ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={mediaUrl(path) ?? ""}
+                alt=""
+                className="h-full w-full bg-white object-contain object-top [image-rendering:-webkit-optimize-contrast]"
+              />
+            ) : (
+              <div className="h-full w-full bg-muted/80" />
+            )}
+          </div>
+        );
+      })}
+      {size === "gallery" && showStack && slideCount > 1 ? (
+        <div className="absolute bottom-1.5 right-1.5 z-40 rounded-full bg-surface/95 px-2 py-0.5 text-[10px] font-medium text-muted-foreground shadow-panel backdrop-blur">
+          +{Math.max(slideCount - 1, 0)} more
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (size === "gallery") {
+    return (
+      <div className={containerClass} aria-hidden="true">
+        <div
+          className="relative w-full"
+          style={showStack ? { paddingRight: maxOffset, paddingBottom: maxOffset } : undefined}
+        >
+          <div className="relative aspect-[16/10] w-full">{stackArea}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={containerClass} aria-hidden="true">
+      {stackArea}
+    </div>
+  );
+}
+
 export function DeckStackedThumbnails({
   paths,
   slideCount,
@@ -157,46 +322,35 @@ export function DeckStackedThumbnails({
   slideCount: number;
   gallerySize: GalleryTileSize;
 }) {
-  if (!paths.length) {
-    return (
-      <div className="flex aspect-[16/10] items-center justify-center rounded-lg bg-muted text-muted-foreground">
-        <Layers3 className="h-5 w-5" />
-      </div>
-    );
-  }
-
-  const stackCount = Math.min(paths.length, slideCount > 1 ? 3 : 1);
-  const stackPaths = paths.slice(0, stackCount);
-  const layerOffset =
-    gallerySize === "small"
-      ? { second: "translate-x-1 translate-y-1 scale-[0.98]", third: "translate-x-2 translate-y-2 scale-[0.96]" }
-      : gallerySize === "medium"
-        ? { second: "translate-x-1.5 translate-y-1.5 scale-[0.97]", third: "translate-x-3 translate-y-3 scale-[0.94]" }
-        : { second: "translate-x-2 translate-y-2 scale-[0.96]", third: "translate-x-4 translate-y-4 scale-[0.92]" };
-
   return (
-    <div className={cn("relative", deckThumbnailStackPadding(gallerySize))}>
-      <div className="relative aspect-[16/10]">
-        {stackPaths.map((path, index) => (
-          <div
-            key={`${path}-${index}`}
-            className={cn(
-              "absolute inset-0 overflow-hidden rounded-lg bg-muted shadow-panel",
-              index === 0 && "z-30",
-              index === 1 && cn("z-20 opacity-90", layerOffset.second),
-              index === 2 && cn("z-10 opacity-75", layerOffset.third)
-            )}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={mediaUrl(path) ?? ""} alt="" className="h-full w-full object-cover object-top" />
-          </div>
-        ))}
-        {slideCount > 1 ? (
-          <div className="absolute bottom-1.5 right-1.5 z-40 rounded-full bg-surface/95 px-2 py-0.5 text-[10px] font-medium text-muted-foreground shadow-panel backdrop-blur">
-            +{Math.max(slideCount - 1, 0)} more
-          </div>
-        ) : null}
-      </div>
-    </div>
+    <StackedThumbnails paths={paths} slideCount={slideCount} size="gallery" gallerySize={gallerySize} />
+  );
+}
+
+export function CompactStackedThumbnails({
+  paths,
+  slideCount,
+  className
+}: {
+  paths: string[];
+  slideCount: number;
+  className?: string;
+}) {
+  return (
+    <StackedThumbnails paths={paths} slideCount={slideCount} size="compact" className={className} />
+  );
+}
+
+export function SidebarStackedThumbnails({
+  paths,
+  slideCount,
+  className
+}: {
+  paths: string[];
+  slideCount: number;
+  className?: string;
+}) {
+  return (
+    <StackedThumbnails paths={paths} slideCount={slideCount} size="sidebar" className={className} />
   );
 }

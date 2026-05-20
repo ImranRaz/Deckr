@@ -3,6 +3,7 @@ export type GalleryTileSize = "small" | "medium" | "large";
 export const GALLERY_TILE_SIZES: GalleryTileSize[] = ["small", "medium", "large"];
 
 export const GALLERY_SIZE_STORAGE_KEY = "deckr-catalog-gallery-size";
+export const COLLECTION_GALLERY_SIZE_STORAGE_KEY = "deckr-collection-gallery-size";
 
 const GALLERY_GRID: Record<GalleryTileSize, string> = {
   small:
@@ -48,6 +49,24 @@ export function readStoredGallerySize(): GalleryTileSize {
 export function storeGallerySize(size: GalleryTileSize): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(GALLERY_SIZE_STORAGE_KEY, size);
+}
+
+function readStoredGallerySizeFromKey(storageKey: string): GalleryTileSize {
+  if (typeof window === "undefined") return "large";
+  const stored = window.localStorage.getItem(storageKey);
+  if (stored === "small" || stored === "medium" || stored === "large") {
+    return stored;
+  }
+  return "large";
+}
+
+export function readStoredCollectionGallerySize(): GalleryTileSize {
+  return readStoredGallerySizeFromKey(COLLECTION_GALLERY_SIZE_STORAGE_KEY);
+}
+
+export function storeCollectionGallerySize(size: GalleryTileSize): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(COLLECTION_GALLERY_SIZE_STORAGE_KEY, size);
 }
 
 export function slideCardUsesDense(size: GalleryTileSize): boolean {

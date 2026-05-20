@@ -206,6 +206,10 @@ class CollectionItemMove(DeckrModel):
     position: int = Field(ge=1)
 
 
+class CollectionItemsReorder(DeckrModel):
+    item_ids: list[str] = Field(min_length=1)
+
+
 class CollectionItemRead(DeckrModel):
     id: str
     collection_id: str
