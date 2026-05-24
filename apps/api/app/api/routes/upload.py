@@ -1,8 +1,21 @@
+from __future__ import annotations
+
+import json
+import threading
+from uuid import uuid4
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sse_starlette.sse import EventSourceResponse
 
 from app.api.deps import get_catalog_service
-from app.schemas.domain import DeckUploadResponse, SourceDeckRead, SourceDeckUpdate, UploadHistoryRead
+from app.schemas.domain import (
+    DeckUploadResponse,
+    SourceDeckRead,
+    SourceDeckUpdate,
+    UploadHistoryRead,
+)
 from app.services.catalog import CatalogService
+from app.services.progress import create_tracker, get_tracker, remove_tracker
 from app.services.storage import LocalStorage
 
 router = APIRouter()
@@ -54,11 +67,11 @@ def update_uploaded_deck(
     return deck
 
 
-@router.delete("/decks/{deck_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/decks/{deck_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def delete_uploaded_deck(
     deck_id: str,
     catalog: CatalogService = Depends(get_catalog_service),
-) -> None:
+):
     deleted = catalog.delete_deck(deck_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Source deck not found.")
@@ -86,3 +99,68 @@ async def upload_deck(
         slides=slides,
         processing_notes=notes,
     )
+
+
+@router.post("/deck/async", status_code=status.HTTP_202_ACCEPTED)
+async def upload_deck_async(
+    file: UploadFile = File(...),
+) -> dict:
+    """Upload a deck with background processing. Returns a task_id for SSE progress tracking."""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="A filename is required.")
+
+    storage_path, size_bytes, checksum = await LocalStorage().save_upload(file, "decks")
+    task_id = str(uuid4())
+    tracker = create_tracker(task_id)
+    tracker.emit("uploading", progress=2, message="File saved, starting processing")
+
+    def _process() -> None:
+        from app.db.session import SessionLocal
+        from app.services.ai import get_ai_provider
+
+        db = SessionLocal()
+        try:
+            ai = get_ai_provider()
+            catalog = CatalogService(db, ai)
+            catalog.ingest_deck(
+                original_name=file.filename or "unknown.pptx",
+                content_type=file.content_type,
+                storage_path=storage_path,
+                size_bytes=size_bytes,
+                checksum=checksum,
+                progress=tracker,
+            )
+        except Exception as exc:
+            tracker.emit("error", progress=0, message=str(exc))
+            tracker.complete()
+        finally:
+            db.close()
+
+    thread = threading.Thread(target=_process, daemon=True)
+    thread.start()
+
+    return {"task_id": task_id}
+
+
+@router.get("/progress/{task_id}")
+async def upload_progress(task_id: str):
+    """SSE stream of processing progress for an async upload."""
+    tracker = get_tracker(task_id)
+    if tracker is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+
+    async def event_generator():
+        async for event in tracker.stream():
+            data = json.dumps(
+                {
+                    "stage": event.stage,
+                    "current": event.current,
+                    "total": event.total,
+                    "progress": event.progress,
+                    "message": event.message,
+                }
+            )
+            yield {"event": "progress", "data": data}
+        remove_tracker(task_id)
+
+    return EventSourceResponse(event_generator())
