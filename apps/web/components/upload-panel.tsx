@@ -4,29 +4,54 @@ import { useRef, useState } from "react";
 import { FileUp, Loader2, UploadCloud } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { uploadDeck } from "@/lib/api";
+import { UploadProgress } from "@/components/upload-progress";
+import { uploadDeckAsync } from "@/lib/api";
 
-type UploadState = "idle" | "ready" | "uploading" | "complete" | "error";
+type UploadState = "idle" | "ready" | "uploading" | "processing" | "complete" | "error";
 
 export function UploadPanel({ onUploaded }: { onUploaded?: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<UploadState>("idle");
   const [message, setMessage] = useState("Drop a proposal deck or choose a file");
+  const [taskId, setTaskId] = useState<string | null>(null);
 
   async function upload() {
     if (!file) return;
     setState("uploading");
-    setMessage("Uploading and cataloging deck");
+    setMessage("Uploading file...");
     try {
-      const data = await uploadDeck(file);
-      setState("complete");
-      setMessage(`Cataloged ${data.slides?.length ?? 0} slide records`);
-      onUploaded?.();
+      const { task_id } = await uploadDeckAsync(file);
+      setTaskId(task_id);
+      setState("processing");
     } catch (error) {
       setState("error");
       setMessage(error instanceof Error ? error.message : "Upload failed");
     }
+  }
+
+  function handleComplete() {
+    setState("complete");
+    setMessage("Deck cataloged successfully");
+    setTaskId(null);
+    onUploaded?.();
+    setTimeout(() => {
+      setState("idle");
+      setFile(null);
+      setMessage("Drop a proposal deck or choose a file");
+    }, 2000);
+  }
+
+  if (state === "processing" && taskId) {
+    return (
+      <div className="w-full border border-border bg-surface">
+        <UploadProgress
+          taskId={taskId}
+          fileName={file?.name ?? ""}
+          onComplete={handleComplete}
+        />
+      </div>
+    );
   }
 
   return (

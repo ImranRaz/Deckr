@@ -13,9 +13,19 @@ class Settings(BaseSettings):
     export_root: Path = Field(default=Path("./exports"), alias="EXPORT_ROOT")
     ai_provider: str = Field(default="mock", alias="AI_PROVIDER")
     cors_origins: list[str] = Field(
-        default=["http://localhost:3000", "http://127.0.0.1:3000"],
+        default=[
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3003",
+            "http://127.0.0.1:3003",
+        ],
         alias="CORS_ORIGINS",
     )
+
+    render_provider: str = Field(default="auto", alias="RENDER_PROVIDER")
+    libreoffice_path: str = Field(default="soffice", alias="LIBREOFFICE_PATH")
+    render_timeout: int = Field(default=180, alias="RENDER_TIMEOUT")
+    thumbnail_width: int = Field(default=1600, alias="THUMBNAIL_WIDTH")
 
 
 @lru_cache
@@ -27,4 +37,3 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
-

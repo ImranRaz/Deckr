@@ -293,6 +293,19 @@ export async function uploadDeck(file: File) {
   return response.json() as Promise<{ slides?: unknown[] }>;
 }
 
+export async function uploadDeckAsync(file: File): Promise<{ task_id: string }> {
+  const body = new FormData();
+  body.append("file", file);
+  const response = await fetch(apiUrl("/api/upload/deck/async"), {
+    method: "POST",
+    body
+  });
+  if (!response.ok) {
+    throw new Error(`Upload failed with status ${response.status}`);
+  }
+  return response.json() as Promise<{ task_id: string }>;
+}
+
 export async function exportPptx(payload: {
   collectionId?: string;
   assetIds: string[];

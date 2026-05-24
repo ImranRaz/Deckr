@@ -22,6 +22,7 @@ from app.schemas.domain import (
 )
 from app.services.ai import AiProvider
 from app.services.metadata import MetadataService
+from app.services.progress import ProgressTracker
 from app.services.slide_extraction import SlideExtractionService
 from app.services.thumbnails import SlideThumbnailService
 
@@ -42,8 +43,16 @@ class CatalogService:
         storage_path: Path,
         size_bytes: int,
         checksum: str,
+        progress: ProgressTracker | None = None,
     ) -> tuple[SourceFile, SourceDeck, list[SlideAsset], list[str]]:
+        if progress:
+            progress.emit("extracting", progress=5, message="Extracting slide content")
+
         extracted_slides, notes = self.extractor.extract_deck(storage_path)
+        slide_count = len(extracted_slides)
+
+        if progress:
+            progress.emit("extracting", current=slide_count, total=slide_count, progress=15, message=f"Extracted {slide_count} slides")
 
         source_file = SourceFile(
             original_name=original_name,
@@ -58,18 +67,26 @@ class CatalogService:
             name=Path(original_name).stem,
             client_name=self._infer_client_name(original_name, extracted_slides[0].text if extracted_slides else ""),
             deck_content_type=self._infer_deck_content_type(original_name, extracted_slides[0].text if extracted_slides else ""),
-            slide_count=len(extracted_slides),
+            slide_count=slide_count,
         )
         self.db.add(source_file)
         self.db.add(source_deck)
         self.db.flush()
 
+        if progress:
+            progress.emit("rendering", current=0, total=slide_count, progress=20, message="Rendering slide thumbnails")
+
         thumbnail_paths, thumbnail_notes = self.thumbnail_service.render_pptx(
             deck_path=storage_path,
             deck_id=source_deck.id,
-            expected_slide_count=len(extracted_slides),
+            expected_slide_count=slide_count,
         )
         notes.extend(thumbnail_notes)
+
+        if progress:
+            progress.emit("rendering", current=slide_count, total=slide_count, progress=55, message=f"Rendered {len(thumbnail_paths)} thumbnails")
+            progress.emit("classifying", current=0, total=slide_count, progress=60, message="Classifying slide metadata")
+
         metadata_items = self.metadata_service.classify_deck(
             extracted_slides,
             deck_name=source_deck.name,
@@ -107,11 +124,19 @@ class CatalogService:
             self.db.add(asset)
             assets.append(asset)
 
+        if progress:
+            progress.emit("classifying", current=slide_count, total=slide_count, progress=90, message="Saving to catalog")
+
         self.db.commit()
         self.db.refresh(source_file)
         self.db.refresh(source_deck)
         for asset in assets:
             self.db.refresh(asset)
+
+        if progress:
+            progress.emit("complete", current=slide_count, total=slide_count, progress=100, message=f"Cataloged {len(assets)} slides")
+            progress.complete()
+
         return source_file, source_deck, assets, notes
 
     def list_assets(self, query: AssetQuery) -> tuple[list[SlideAsset], int]:
