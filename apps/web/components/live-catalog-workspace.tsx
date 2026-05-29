@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
+  Filter,
   Layers3,
   LayoutGrid,
   List,
@@ -15,6 +16,7 @@ import {
 
 import { useSlideBasket } from "@/components/catalog-basket";
 import { CatalogSearchInput } from "@/components/catalog-search-input";
+import { FilterPanel, type ActiveFilters, EMPTY_FILTERS, countActiveFilters } from "@/components/filter-panel";
 import { DeckCatalogCard } from "@/components/deck-catalog-card";
 import { GallerySizeControl } from "@/components/gallery-size-control";
 import { SlideGallerySkeleton } from "@/components/slide-gallery-skeleton";
@@ -42,7 +44,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
 
-const statuses: Array<ApprovalStatus | "All"> = ["All", "Draft", "Approved", "Restricted", "Retired"];
 const SLIDES_PAGE_SIZE = 30;
 
 type CatalogViewMode = "gallery" | "compact";
@@ -64,8 +65,8 @@ export function LiveCatalogWorkspace() {
 
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query, 400);
-  const [category, setCategory] = useState("All");
-  const [status, setStatus] = useState<ApprovalStatus | "All">("All");
+  const [activeFilters, setActiveFilters] = useState<ActiveFilters>(EMPTY_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [viewMode, setViewMode] = useState<CatalogViewMode>("gallery");
   const [gallerySize, setGallerySize] = useState<GalleryTileSize>("large");
 
@@ -76,7 +77,7 @@ export function LiveCatalogWorkspace() {
   const [message, setMessage] = useState("Loading live catalog");
 
   const hasMoreSlides = assets.length < slideTotal;
-  const categories = facets?.taxonomyCategories ?? [];
+  const filterCount = countActiveFilters(activeFilters);
 
   const loadSlides = useCallback(
     async (reset: boolean) => {
@@ -93,21 +94,30 @@ export function LiveCatalogWorkspace() {
       try {
         const response = await fetchAssets({
           query: debouncedQuery.trim() || undefined,
-          taxonomyCategory: category,
-          approvalStatus: status,
+          taxonomyCategory: activeFilters.taxonomyCategories.join(",") || undefined,
+          slideType: activeFilters.slideTypes.join(",") || undefined,
+          solutionPlanLayer: activeFilters.solutionPlanLayers.join(",") || undefined,
+          proposalArchetype: activeFilters.archetypes.join(",") || undefined,
+          domain: activeFilters.domains.join(",") || undefined,
+          platform: activeFilters.platforms.join(",") || undefined,
+          clientName: activeFilters.clients.join(",") || undefined,
+          industry: activeFilters.industries.join(",") || undefined,
+          approvalStatus: activeFilters.approvalStatus || undefined,
+          needsReview: activeFilters.needsReview ?? undefined,
           limit: SLIDES_PAGE_SIZE,
-          offset
+          offset,
         });
 
         setOnline(true);
         setSlideTotal(response.total);
         setAssets((current) => (reset ? response.items : [...current, ...response.items]));
+        const hasFilters = countActiveFilters(activeFilters) > 0;
         setMessage(
           response.total
             ? query.trim()
               ? `${response.total} matching slide${response.total === 1 ? "" : "s"}`
               : ""
-            : query.trim() || category !== "All" || status !== "All"
+            : query.trim() || hasFilters
               ? "No slides match your search or filters."
               : "No slide assets yet. Upload a PPTX deck to start."
         );
@@ -124,7 +134,7 @@ export function LiveCatalogWorkspace() {
         loadingMoreRef.current = false;
       }
     },
-    [category, debouncedQuery, query, status]
+    [activeFilters, debouncedQuery, query]
   );
 
   const refreshDecks = useCallback(async () => {
@@ -161,7 +171,7 @@ export function LiveCatalogWorkspace() {
       return;
     }
     void loadSlides(true);
-  }, [browseMode, debouncedQuery, category, status, loadSlides, refreshDecks]);
+  }, [browseMode, debouncedQuery, activeFilters, loadSlides, refreshDecks]);
 
   useEffect(() => {
     if (browseMode !== "slides" || initialLoading || loadingMore || !hasMoreSlides) return;
@@ -195,6 +205,29 @@ export function LiveCatalogWorkspace() {
     void loadSlides(true);
   }
 
+  function handleSuggestionFilter(type: string, value: string) {
+    const mapping: Record<string, keyof ActiveFilters> = {
+      client: "clients",
+      industry: "industries",
+      platform: "platforms",
+      domain: "domains",
+      category: "taxonomyCategories",
+    };
+    const key = mapping[type];
+    if (key) {
+      const current = activeFilters[key] as string[];
+      if (!current.includes(value)) {
+        setActiveFilters({ ...activeFilters, [key]: [...current, value] });
+      }
+    }
+    setQuery("");
+  }
+
+  function removeFilter(key: keyof ActiveFilters, value: string) {
+    const current = activeFilters[key] as string[];
+    setActiveFilters({ ...activeFilters, [key]: current.filter((v) => v !== value) });
+  }
+
   const showGallerySizeControl =
     browseMode === "decks" || (browseMode === "slides" && viewMode === "gallery");
 
@@ -212,6 +245,7 @@ export function LiveCatalogWorkspace() {
             <CatalogSearchInput
               value={query}
               onChange={setQuery}
+              onApplyFilter={handleSuggestionFilter}
               disabled={initialLoading && !assets.length}
             />
           ) : (
@@ -227,35 +261,21 @@ export function LiveCatalogWorkspace() {
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={category}
-              onChange={(event) => setCategory(event.target.value)}
-              disabled={browseMode === "decks"}
-              className={cn(
-                "h-10 min-w-[9rem] rounded-full border border-border bg-surface px-3 text-sm shadow-control outline-none",
-                browseMode === "decks" && "invisible pointer-events-none"
-              )}
-              aria-hidden={browseMode === "decks"}
-            >
-              <option>All</option>
-              {categories.map((item) => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-            <select
-              value={status}
-              onChange={(event) => setStatus(event.target.value as ApprovalStatus | "All")}
-              disabled={browseMode === "decks"}
-              className={cn(
-                "h-10 min-w-[8rem] rounded-full border border-border bg-surface px-3 text-sm shadow-control outline-none",
-                browseMode === "decks" && "invisible pointer-events-none"
-              )}
-              aria-hidden={browseMode === "decks"}
-            >
-              {statuses.map((item) => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
+            {browseMode === "slides" && (
+              <Button
+                variant="outline"
+                onClick={() => setFilterOpen(!filterOpen)}
+                className={cn(filterCount > 0 && "border-foreground")}
+              >
+                <Filter className="h-4 w-4" />
+                Filters
+                {filterCount > 0 && (
+                  <span className="ml-1 flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-[10px] font-bold text-background">
+                    {filterCount}
+                  </span>
+                )}
+              </Button>
+            )}
             <Button variant="outline" onClick={handleRefresh} disabled={loading || loadingMore}>
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               Refresh
@@ -327,6 +347,58 @@ export function LiveCatalogWorkspace() {
           ) : null}
         </div>
       </div>
+
+      {browseMode === "slides" && filterCount > 0 && !filterOpen && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {Object.entries(activeFilters).map(([key, val]) => {
+            if (key === "approvalStatus" && val) {
+              return (
+                <span key="status" className="inline-flex items-center gap-1 rounded-full border border-foreground/20 bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground">
+                  Status: {val as string}
+                  <button type="button" onClick={() => setActiveFilters({ ...activeFilters, approvalStatus: "" })} className="ml-0.5 hover:text-foreground/70">&times;</button>
+                </span>
+              );
+            }
+            if (key === "needsReview" && val != null) {
+              return (
+                <span key="review" className="inline-flex items-center gap-1 rounded-full border border-foreground/20 bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground">
+                  Needs review
+                  <button type="button" onClick={() => setActiveFilters({ ...activeFilters, needsReview: null })} className="ml-0.5 hover:text-foreground/70">&times;</button>
+                </span>
+              );
+            }
+            if (Array.isArray(val)) {
+              return (val as string[]).map((v) => (
+                <span key={`${key}-${v}`} className="inline-flex items-center gap-1 rounded-full border border-foreground/20 bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground">
+                  {v}
+                  <button type="button" onClick={() => removeFilter(key as keyof ActiveFilters, v)} className="ml-0.5 hover:text-foreground/70">&times;</button>
+                </span>
+              ));
+            }
+            return null;
+          })}
+          <button
+            type="button"
+            onClick={() => setActiveFilters(EMPTY_FILTERS)}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear all
+          </button>
+        </div>
+      )}
+
+      <div className="flex min-h-0">
+        {browseMode === "slides" && facets && (
+          <FilterPanel
+            open={filterOpen}
+            facets={facets}
+            filters={activeFilters}
+            resultCount={slideTotal}
+            onChange={setActiveFilters}
+            onClose={() => setFilterOpen(false)}
+          />
+        )}
+        <div className={`min-w-0 flex-1 space-y-4 ${filterOpen ? "pl-4" : ""}`}>
 
       {browseMode === "decks" && catalogs.length ? (
         <div className={cn(galleryGridClass(gallerySize), "items-stretch")}>
@@ -414,12 +486,14 @@ export function LiveCatalogWorkspace() {
         <div className="rounded-lg border border-dashed border-border bg-surface p-8 text-center">
           <h2 className="text-sm font-semibold">No catalog assets found</h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            {query.trim() || category !== "All" || status !== "All"
+            {query.trim() || countActiveFilters(activeFilters) > 0
               ? "Try a different search term or clear your filters."
               : "Upload a PPTX deck, then refresh this page to see one catalog record per slide."}
           </p>
         </div>
       ) : null}
+        </div>
+      </div>
     </section>
   );
 }

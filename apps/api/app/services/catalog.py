@@ -5,7 +5,7 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import String, cast, delete, func, or_, select, update
+from sqlalchemy import String, cast, delete, func, or_, select, text, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
@@ -146,69 +146,81 @@ class CatalogService:
         for item in filters:
             statement = statement.where(item)
             count_statement = count_statement.where(item)
-        statement = statement.order_by(
-            SourceDeck.created_at.desc(),
-            SourceDeck.name.asc(),
-            SlideAsset.slide_number.asc(),
-        ).limit(query.limit).offset(query.offset)
+
+        if query.query and self._is_postgres():
+            rank_expr = text("ts_rank(slide_assets.search_vector, plainto_tsquery('english', :q)) DESC").bindparams(q=query.query)
+            statement = statement.order_by(rank_expr, SlideAsset.slide_number.asc())
+        else:
+            statement = statement.order_by(
+                SourceDeck.created_at.desc(),
+                SourceDeck.name.asc(),
+                SlideAsset.slide_number.asc(),
+            )
+
+        statement = statement.limit(query.limit).offset(query.offset)
         return list(self.db.scalars(statement).all()), int(self.db.scalar(count_statement) or 0)
+
+    def _is_postgres(self) -> bool:
+        return self.db.bind.dialect.name == "postgresql" if self.db.bind else False
 
     def suggest_assets(self, query: str, limit: int = 10) -> list[dict[str, str]]:
         term = query.strip().lower()
         if len(term) < 2:
             return []
 
-        like = f"%{term}%"
+        prefix_like = f"{term}%"
+        contains_like = f"%{term}%"
         suggestions: list[dict[str, str]] = []
         seen: set[tuple[str, str]] = set()
 
-        def add(suggestion_type: str, label: str, value: str) -> None:
+        def add(suggestion_type: str, label: str, value: str, action: str = "filter") -> None:
             key = (suggestion_type, value.strip().lower())
             if not value.strip() or key in seen or len(suggestions) >= limit:
                 return
             seen.add(key)
-            suggestions.append({"type": suggestion_type, "label": label, "value": value.strip()})
+            suggestions.append({
+                "type": suggestion_type, "label": label, "value": value.strip(), "action": action,
+            })
 
-        deck_fields = [
+        filter_fields = [
             ("client", SourceDeck.client_name, "Client"),
             ("industry", SourceDeck.industry, "Industry"),
             ("platform", SourceDeck.platform, "Platform"),
             ("domain", SourceDeck.domain, "Domain"),
-            ("deck", SourceDeck.name, "Deck"),
+            ("category", SlideAsset.taxonomy_category, "Category"),
         ]
-        for suggestion_type, column, prefix in deck_fields:
-            rows = self.db.scalars(
+        for suggestion_type, column, prefix in filter_fields:
+            prefix_rows = self.db.scalars(
                 select(column)
-                .where(column.is_not(None), func.lower(column).like(like))
+                .where(column.is_not(None), func.lower(column).like(prefix_like))
                 .distinct()
                 .order_by(column.asc())
-                .limit(4)
+                .limit(3)
             ).all()
-            for row in rows:
+            contains_rows = self.db.scalars(
+                select(column)
+                .where(column.is_not(None), func.lower(column).like(contains_like))
+                .distinct()
+                .order_by(column.asc())
+                .limit(3)
+            ).all()
+            for row in prefix_rows:
                 if row:
-                    add(suggestion_type, f"{prefix}: {row}", row)
-
-        category_rows = self.db.scalars(
-            select(SlideAsset.taxonomy_category)
-            .where(SlideAsset.taxonomy_category.is_not(None), func.lower(SlideAsset.taxonomy_category).like(like))
-            .distinct()
-            .order_by(SlideAsset.taxonomy_category.asc())
-            .limit(4)
-        ).all()
-        for row in category_rows:
-            if row:
-                add("category", f"Category: {row}", row)
+                    add(suggestion_type, f"{prefix}: {row}", row, "filter")
+            for row in contains_rows:
+                if row:
+                    add(suggestion_type, f"{prefix}: {row}", row, "filter")
 
         title_rows = self.db.scalars(
             select(SlideAsset.title)
-            .where(func.lower(SlideAsset.title).like(like))
+            .where(func.lower(SlideAsset.title).like(contains_like))
             .distinct()
             .order_by(SlideAsset.title.asc())
-            .limit(4)
+            .limit(5)
         ).all()
         for row in title_rows:
             if row:
-                add("slide", row, row)
+                add("slide", row, row, "search")
 
         return suggestions[:limit]
 
@@ -227,6 +239,11 @@ class CatalogService:
             "clients": distinct_strings(SourceDeck.client_name),
             "industries": distinct_strings(SourceDeck.industry),
             "platforms": distinct_strings(SourceDeck.platform),
+            "domains": distinct_strings(SourceDeck.domain),
+            "archetypes": distinct_strings(SourceDeck.proposal_archetype),
+            "offerings": distinct_strings(SourceDeck.offering),
+            "slide_types": distinct_strings(SlideAsset.slide_type),
+            "section_contexts": distinct_strings(SlideAsset.section_context),
         }
 
     def get_asset(self, asset_id: str) -> SlideAsset | None:
@@ -604,44 +621,56 @@ class CatalogService:
     def _asset_filters(self, query: AssetQuery) -> list:
         filters = []
         if query.query:
-            like = f"%{query.query.lower()}%"
-            filters.append(
-                or_(
-                    func.lower(SlideAsset.title).like(like),
-                    func.lower(SlideAsset.summary).like(like),
-                    func.lower(SlideAsset.extracted_text).like(like),
-                    func.lower(SlideAsset.taxonomy_category).like(like),
-                    func.lower(SlideAsset.slide_type).like(like),
-                    func.lower(SlideAsset.solution_plan_layer).like(like),
-                    func.lower(SlideAsset.section_context).like(like),
-                    func.lower(SlideAsset.classification_reason).like(like),
-                    func.lower(cast(SlideAsset.tags, String)).like(like),
-                    func.lower(SourceDeck.name).like(like),
-                    func.lower(SourceDeck.client_name).like(like),
-                    func.lower(SourceDeck.deck_content_type).like(like),
-                    func.lower(SourceDeck.industry).like(like),
-                    func.lower(SourceDeck.domain).like(like),
-                    func.lower(SourceDeck.platform).like(like),
-                    func.lower(SourceDeck.proposal_archetype).like(like),
-                    func.lower(SourceDeck.offering).like(like),
-                    func.lower(SourceDeck.implementation_context).like(like),
-                    func.lower(SourceDeck.reusable_evidence_type).like(like),
+            if self._is_postgres():
+                fts_clause = text(
+                    "(slide_assets.search_vector @@ plainto_tsquery('english', :q)"
+                    " OR source_decks.search_vector @@ plainto_tsquery('english', :q))"
+                ).bindparams(q=query.query)
+                filters.append(fts_clause)
+            else:
+                like = f"%{query.query.lower()}%"
+                filters.append(
+                    or_(
+                        func.lower(SlideAsset.title).like(like),
+                        func.lower(SlideAsset.summary).like(like),
+                        func.lower(SlideAsset.extracted_text).like(like),
+                        func.lower(SlideAsset.taxonomy_category).like(like),
+                        func.lower(SlideAsset.slide_type).like(like),
+                        func.lower(SlideAsset.solution_plan_layer).like(like),
+                        func.lower(SlideAsset.section_context).like(like),
+                        func.lower(SlideAsset.classification_reason).like(like),
+                        func.lower(cast(SlideAsset.tags, String)).like(like),
+                        func.lower(SourceDeck.name).like(like),
+                        func.lower(SourceDeck.client_name).like(like),
+                        func.lower(SourceDeck.deck_content_type).like(like),
+                        func.lower(SourceDeck.industry).like(like),
+                        func.lower(SourceDeck.domain).like(like),
+                        func.lower(SourceDeck.platform).like(like),
+                        func.lower(SourceDeck.proposal_archetype).like(like),
+                        func.lower(SourceDeck.offering).like(like),
+                        func.lower(SourceDeck.implementation_context).like(like),
+                        func.lower(SourceDeck.reusable_evidence_type).like(like),
+                    )
                 )
-            )
-        if query.taxonomy_category:
-            filters.append(SlideAsset.taxonomy_category == query.taxonomy_category)
-        if query.slide_type:
-            filters.append(SlideAsset.slide_type == query.slide_type)
-        if query.solution_plan_layer:
-            filters.append(SlideAsset.solution_plan_layer == query.solution_plan_layer)
+        def _multi_filter(column, value: str | None):
+            if not value:
+                return
+            values = [v.strip() for v in value.split(",") if v.strip()]
+            if len(values) == 1:
+                filters.append(column == values[0])
+            elif values:
+                filters.append(column.in_(values))
+
+        _multi_filter(SlideAsset.taxonomy_category, query.taxonomy_category)
+        _multi_filter(SlideAsset.slide_type, query.slide_type)
+        _multi_filter(SlideAsset.solution_plan_layer, query.solution_plan_layer)
+        _multi_filter(SlideAsset.proposal_archetype, query.proposal_archetype)
+        _multi_filter(SourceDeck.domain, query.domain)
+        _multi_filter(SourceDeck.platform, query.platform)
+        _multi_filter(SourceDeck.client_name, query.client_name)
+        _multi_filter(SourceDeck.industry, query.industry)
         if query.needs_review is not None:
             filters.append(SlideAsset.needs_review == query.needs_review)
-        if query.proposal_archetype:
-            filters.append(SlideAsset.proposal_archetype == query.proposal_archetype)
-        if query.domain:
-            filters.append(SlideAsset.domain == query.domain)
-        if query.platform:
-            filters.append(SlideAsset.platform == query.platform)
         if query.approval_status:
             approval_status = getattr(query.approval_status, "value", query.approval_status)
             filters.append(SlideAsset.approval_status == approval_status)

@@ -13,12 +13,14 @@ export function CatalogSearchInput({
   value,
   onChange,
   onSubmit,
+  onApplyFilter,
   className,
   disabled = false
 }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit?: () => void;
+  onApplyFilter?: (type: string, value: string) => void;
   className?: string;
   disabled?: boolean;
 }) {
@@ -69,9 +71,14 @@ export function CatalogSearchInput({
   }, []);
 
   function applySuggestion(suggestion: SearchSuggestion) {
-    onChange(suggestion.value);
+    if (suggestion.action === "filter" && onApplyFilter) {
+      onApplyFilter(suggestion.type, suggestion.value);
+      onChange("");
+    } else {
+      onChange(suggestion.value);
+      onSubmit?.();
+    }
     setOpen(false);
-    onSubmit?.();
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {

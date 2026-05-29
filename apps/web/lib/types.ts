@@ -6,6 +6,7 @@ export type SearchSuggestion = {
   type: string;
   label: string;
   value: string;
+  action: "filter" | "search";
 };
 
 export type AssetFacets = {
@@ -13,6 +14,11 @@ export type AssetFacets = {
   clients: string[];
   industries: string[];
   platforms: string[];
+  domains: string[];
+  archetypes: string[];
+  offerings: string[];
+  slideTypes: string[];
+  sectionContexts: string[];
 };
 
 export type SlideAsset = {

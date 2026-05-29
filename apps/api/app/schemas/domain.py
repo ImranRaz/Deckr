@@ -79,6 +79,7 @@ class SearchSuggestionRead(DeckrModel):
     type: str
     label: str
     value: str
+    action: str = "filter"
 
 
 class SearchSuggestResponse(DeckrModel):
@@ -90,6 +91,11 @@ class AssetFacetsRead(DeckrModel):
     clients: list[str] = Field(default_factory=list)
     industries: list[str] = Field(default_factory=list)
     platforms: list[str] = Field(default_factory=list)
+    domains: list[str] = Field(default_factory=list)
+    archetypes: list[str] = Field(default_factory=list)
+    offerings: list[str] = Field(default_factory=list)
+    slide_types: list[str] = Field(default_factory=list)
+    section_contexts: list[str] = Field(default_factory=list)
 
 
 class AssetQuery(DeckrModel):
@@ -102,6 +108,8 @@ class AssetQuery(DeckrModel):
     proposal_archetype: str | None = None
     domain: str | None = None
     platform: str | None = None
+    client_name: str | None = None
+    industry: str | None = None
     approval_status: ApprovalStatus | None = None
     limit: int = Field(default=40, ge=1, le=250)
     offset: int = Field(default=0, ge=0)

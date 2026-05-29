@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, Layers3, Loader2, Search, Tags, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, HelpCircle, Layers3, Loader2, Search, Tags, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
 
 import { AdminContextBar } from "@/components/admin/admin-context-bar";
 import { DeckStackedThumbnails } from "@/components/deck-catalog-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ComboboxField, TagInputField } from "@/components/ui/combobox-field";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Switch } from "@/components/ui/switch";
@@ -21,13 +23,14 @@ import {
 } from "@/lib/admin-url";
 import {
   deleteSourceDeck,
+  fetchAssetFacets,
   fetchAssets,
   fetchUploadHistory,
   mediaUrl,
   updateAssetMetadata,
   updateSourceDeckMetadata
 } from "@/lib/api";
-import type { ApprovalStatus, EditabilityScore, SlideAsset, UploadHistory } from "@/lib/types";
+import type { ApprovalStatus, AssetFacets, EditabilityScore, SlideAsset, UploadHistory } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 
 type SlideFormState = {
@@ -231,16 +234,28 @@ function SelectField({
   label,
   value,
   options,
-  onChange
+  onChange,
+  tooltip
 }: {
   label: string;
   value: string;
   options: string[];
   onChange: (value: string) => void;
+  tooltip?: string;
 }) {
   return (
     <label className="space-y-2">
-      <span className="text-xs font-medium uppercase text-muted-foreground">{label}</span>
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase text-muted-foreground">
+        {label}
+        {tooltip && (
+          <span className="group relative">
+            <HelpCircle className="h-3 w-3 cursor-help text-muted-foreground/50" />
+            <span className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 w-52 -translate-x-1/2 rounded-md bg-foreground px-3 py-2 text-xs font-normal normal-case leading-relaxed text-background opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+              {tooltip}
+            </span>
+          </span>
+        )}
+      </span>
       <select
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -307,6 +322,10 @@ export function AdminMetadataEditor() {
   const [online, setOnline] = useState(false);
   const [message, setMessage] = useState("Loading uploaded content");
   const [busy, setBusy] = useState(false);
+  const [facets, setFacets] = useState<AssetFacets>({
+    taxonomyCategories: [], clients: [], industries: [], platforms: [],
+    domains: [], archetypes: [], offerings: [], slideTypes: [], sectionContexts: [],
+  });
 
   const slideRowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const slideListRef = useRef<HTMLDivElement>(null);
@@ -336,12 +355,14 @@ export function AdminMetadataEditor() {
   async function refresh() {
     setBusy(true);
     try {
-      const [assetResponse, uploadResponse] = await Promise.all([
+      const [assetResponse, uploadResponse, facetsResponse] = await Promise.all([
         fetchAssets({ includeContent: true, includeHidden: true, limit: 250 }),
-        fetchUploadHistory()
+        fetchUploadHistory(),
+        fetchAssetFacets(),
       ]);
       setAssets(assetResponse.items);
       setUploads(uploadResponse);
+      setFacets(facetsResponse);
 
       const deckIds = new Set(assetResponse.items.map((asset) => asset.sourceDeckId));
       if (selectedDeckId && !deckIds.has(selectedDeckId)) {
@@ -488,6 +509,18 @@ export function AdminMetadataEditor() {
       }
     }
     return map;
+  }, [assets]);
+
+  const allTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    for (const asset of assets) {
+      if (asset.tags) {
+        for (const tag of asset.tags) {
+          if (tag.trim()) tagSet.add(tag.trim());
+        }
+      }
+    }
+    return Array.from(tagSet).sort();
   }, [assets]);
 
   const navDepth = useMemo(() => {
@@ -747,15 +780,13 @@ export function AdminMetadataEditor() {
         approvalStatus: deckForm.approvalStatus
       });
       if (deckForm.approvalStatus !== previousApprovalStatus) {
-        setMessage(
-          `Deck defaults saved. ${deckForm.approvalStatus} applied to all ${deckSlides.length} slides. You can still change individual slides afterward.`
-        );
+        toast.success(`Deck saved. ${deckForm.approvalStatus} applied to all ${deckSlides.length} slides.`);
       } else {
-        setMessage("Deck defaults saved");
+        toast.success("Deck defaults saved");
       }
       await refresh();
     } catch {
-      setMessage("Deck metadata save failed. Check the API server.");
+      toast.error("Deck metadata save failed. Check the API server.");
     } finally {
       setBusy(false);
     }
@@ -796,9 +827,9 @@ export function AdminMetadataEditor() {
         tags: parseTags(slideForm.tags)
       });
       setAssets((current) => current.map((asset) => (asset.id === updated.id ? updated : asset)));
-      setMessage("Slide metadata saved");
+      toast.success("Slide metadata saved");
     } catch {
-      setMessage("Slide metadata save failed. Check the API server.");
+      toast.error("Slide metadata save failed. Check the API server.");
     } finally {
       setBusy(false);
     }
@@ -1163,40 +1194,36 @@ export function AdminMetadataEditor() {
                       className="min-h-36"
                     />
                   </label>
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Slide category</span>
-                    <Input
-                      value={slideForm.taxonomyCategory}
-                      onChange={(event) => updateSlideForm("taxonomyCategory", event.target.value)}
-                    />
-                  </label>
+                  <ComboboxField
+                    label="Slide category"
+                    value={slideForm.taxonomyCategory}
+                    suggestions={facets.taxonomyCategories}
+                    onChange={(value) => updateSlideForm("taxonomyCategory", value)}
+                    placeholder="Methodology"
+                    tooltip="The primary content theme of this slide — e.g., Methodology, Credentials, Commercials, Delivery plan."
+                  />
                   <SelectField
                     label="Slide type"
                     value={slideForm.slideType}
                     options={slideTypes}
                     onChange={(value) => updateSlideForm("slideType", value)}
+                    tooltip="The structural role of this slide in a deck — title, section opener, content, or closing."
                   />
                   <SelectField
                     label="Solution plan layer"
                     value={slideForm.solutionPlanLayer}
                     options={solutionPlanLayers}
                     onChange={(value) => updateSlideForm("solutionPlanLayer", value)}
+                    tooltip="Where this slide fits in the Solution Plan Pyramid — from Vision at the top to Price/Commercial Offer at the bottom."
                   />
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Section context</span>
-                    <Input
-                      value={slideForm.sectionContext}
-                      onChange={(event) => updateSlideForm("sectionContext", event.target.value)}
-                    />
-                  </label>
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Confidence</span>
-                    <Input
-                      value={slideForm.confidenceScore}
-                      onChange={(event) => updateSlideForm("confidenceScore", event.target.value)}
-                      placeholder="0.92"
-                    />
-                  </label>
+                  <ComboboxField
+                    label="Section context"
+                    value={slideForm.sectionContext}
+                    suggestions={facets.sectionContexts}
+                    onChange={(value) => updateSlideForm("sectionContext", value)}
+                    placeholder="Delivery approach"
+                    tooltip="Which section of the proposal this slide belongs to — inherited from the nearest preceding agenda or section divider slide."
+                  />
                   <label className="flex items-center gap-2 pt-6 text-sm font-medium">
                     <input
                       type="checkbox"
@@ -1211,46 +1238,41 @@ export function AdminMetadataEditor() {
                     value={slideForm.approvalStatus}
                     options={approvalStatuses}
                     onChange={(value) => updateSlideForm("approvalStatus", value as ApprovalStatus)}
+                    tooltip="Governance status — Draft (not reviewed), Approved (ready to reuse), Restricted (sensitive), Retired (outdated)."
                   />
                   <SelectField
                     label="Editability"
                     value={slideForm.editabilityScore}
                     options={editabilityScores}
                     onChange={(value) => updateSlideForm("editabilityScore", value as EditabilityScore)}
+                    tooltip="How safe it is to modify this slide — High (freely editable), Medium (edit with care), Low (mostly locked), Static (do not edit)."
                   />
-                  <label className="space-y-2 lg:col-span-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Classification reason</span>
-                    <Textarea
-                      value={slideForm.classificationReason}
-                      onChange={(event) => updateSlideForm("classificationReason", event.target.value)}
-                      className="min-h-20"
+                  <div className="lg:col-span-2">
+                    <TagInputField
+                      label="Slide-specific tags"
+                      tags={parseTags(slideForm.tags)}
+                      suggestions={allTags}
+                      onChange={(tags) => updateSlideForm("tags", tags.join(", "))}
+                      placeholder="Add a tag..."
                     />
-                  </label>
-                  <label className="space-y-2 lg:col-span-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-medium uppercase text-muted-foreground">
-                      <Tags className="h-3.5 w-3.5" />
-                      Slide-specific tags
-                    </span>
-                    <Input
-                      value={slideForm.tags}
-                      onChange={(event) => updateSlideForm("tags", event.target.value)}
-                      placeholder="Comma-separated tags"
-                    />
-                  </label>
-                  <div className="rounded-xl border border-border bg-surface p-4 lg:col-span-2">
-                    <div className="text-xs font-medium uppercase text-muted-foreground">Current slide tags</div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {parseTags(slideForm.tags).length ? (
-                        parseTags(slideForm.tags).map((tag) => (
-                          <Badge key={tag} tone="blue">
-                            {tag}
+                  </div>
+                  {(slideForm.confidenceScore || slideForm.classificationReason) && (
+                    <div className="rounded-xl border border-border bg-muted/30 p-4 lg:col-span-2">
+                      <div className="text-xs font-medium uppercase text-muted-foreground">AI Classification</div>
+                      <div className="mt-2 flex items-center gap-3">
+                        {slideForm.confidenceScore && (
+                          <Badge tone="neutral">
+                            {Math.round(Number(slideForm.confidenceScore) * 100)}% confidence
                           </Badge>
-                        ))
-                      ) : (
-                        <span className="text-sm text-muted-foreground">No slide-specific tags yet.</span>
+                        )}
+                      </div>
+                      {slideForm.classificationReason && (
+                        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                          {slideForm.classificationReason}
+                        </p>
                       )}
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             ) : null}
@@ -1266,77 +1288,81 @@ export function AdminMetadataEditor() {
                     <span className="text-xs font-medium uppercase text-muted-foreground">Deck name</span>
                     <Input value={deckForm.name} onChange={(event) => updateDeckForm("name", event.target.value)} />
                   </label>
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Client</span>
-                    <Input
-                      value={deckForm.clientName}
-                      onChange={(event) => updateDeckForm("clientName", event.target.value)}
-                      placeholder="Aspen"
-                    />
-                  </label>
+                  <ComboboxField
+                    label="Client"
+                    value={deckForm.clientName}
+                    suggestions={facets.clients}
+                    onChange={(value) => updateDeckForm("clientName", value)}
+                    placeholder="Aspen"
+                    tooltip="The client or prospect this deck was created for. Helps group and search by client."
+                  />
                   <SelectField
                     label="Content type"
                     value={deckForm.deckContentType}
                     options={deckContentTypes}
                     onChange={(value) => updateDeckForm("deckContentType", value)}
+                    tooltip="What kind of deck this is — proposal, case study, qualifications, template, credentials, or brand guidelines."
                   />
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Industry</span>
-                    <Input
-                      value={deckForm.industry}
-                      onChange={(event) => updateDeckForm("industry", event.target.value)}
-                      placeholder="Insurance"
-                    />
-                  </label>
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Domain</span>
-                    <Input
-                      value={deckForm.domain}
-                      onChange={(event) => updateDeckForm("domain", event.target.value)}
-                      placeholder="Enterprise transformation"
-                    />
-                  </label>
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Platform</span>
-                    <Input
-                      value={deckForm.platform}
-                      onChange={(event) => updateDeckForm("platform", event.target.value)}
-                      placeholder="Guidewire Cloud"
-                    />
-                  </label>
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Archetype</span>
-                    <Input
-                      value={deckForm.proposalArchetype}
-                      onChange={(event) => updateDeckForm("proposalArchetype", event.target.value)}
-                      placeholder="Core Implementation"
-                    />
-                  </label>
-                  <label className="space-y-2">
-                    <span className="text-xs font-medium uppercase text-muted-foreground">Offering</span>
-                    <Input
-                      value={deckForm.offering}
-                      onChange={(event) => updateDeckForm("offering", event.target.value)}
-                      placeholder="ClaimCenter upgrade"
-                    />
-                  </label>
+                  <ComboboxField
+                    label="Industry"
+                    value={deckForm.industry}
+                    suggestions={facets.industries}
+                    onChange={(value) => updateDeckForm("industry", value)}
+                    placeholder="Insurance"
+                    tooltip="The target industry vertical — e.g., Insurance, Banking, Healthcare. Used to filter relevant content for future proposals."
+                  />
+                  <ComboboxField
+                    label="Domain"
+                    value={deckForm.domain}
+                    suggestions={facets.domains}
+                    onChange={(value) => updateDeckForm("domain", value)}
+                    placeholder="Enterprise transformation"
+                    tooltip="The business domain or capability area — e.g., Enterprise transformation, Claims modernization, Digital strategy."
+                  />
+                  <ComboboxField
+                    label="Platform"
+                    value={deckForm.platform}
+                    suggestions={facets.platforms}
+                    onChange={(value) => updateDeckForm("platform", value)}
+                    placeholder="Guidewire Cloud"
+                    tooltip="The primary technology platform — e.g., Guidewire Cloud, Salesforce, ServiceNow. Helps match slides to platform-specific proposals."
+                  />
+                  <ComboboxField
+                    label="Archetype"
+                    value={deckForm.proposalArchetype}
+                    suggestions={facets.archetypes}
+                    onChange={(value) => updateDeckForm("proposalArchetype", value)}
+                    placeholder="Core Implementation"
+                    tooltip="The proposal pattern — e.g., Core Implementation, Strategy Advisory, Migration, Managed Service. Drives template selection for generated proposals."
+                  />
+                  <ComboboxField
+                    label="Offering"
+                    value={deckForm.offering}
+                    suggestions={facets.offerings}
+                    onChange={(value) => updateDeckForm("offering", value)}
+                    placeholder="ClaimCenter upgrade"
+                    tooltip="The specific service or product offering — e.g., ClaimCenter upgrade, PolicyCenter implementation, Cloud migration."
+                  />
                   <SelectField
                     label="Evidence type"
                     value={deckForm.reusableEvidenceType}
                     options={reusableEvidenceTypes}
                     onChange={(value) => updateDeckForm("reusableEvidenceType", value)}
+                    tooltip="What kind of reusable evidence this deck provides — proposal response, case study, qualification, proof point, or template."
                   />
                   <SelectField
                     label="Confidentiality"
                     value={deckForm.confidentiality}
                     options={confidentialityLevels}
                     onChange={(value) => updateDeckForm("confidentiality", value)}
+                    tooltip="Sensitivity level — Internal (team only), Client confidential (client-restricted), Restricted (named access), Public approved (shareable)."
                   />
                   <SelectField
                     label="Deck status"
                     value={deckForm.approvalStatus}
                     options={approvalStatuses}
                     onChange={(value) => updateDeckForm("approvalStatus", value as ApprovalStatus)}
+                    tooltip="Governance status applied to all slides in this deck. Changing this updates every slide's status in one step."
                   />
                   <label className="space-y-2 md:col-span-2 xl:col-span-4">
                     <span className="text-xs font-medium uppercase text-muted-foreground">Implementation context</span>

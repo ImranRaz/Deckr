@@ -41,7 +41,15 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 export async function fetchAssets(params?: {
   query?: string;
   taxonomyCategory?: string;
+  slideType?: string;
+  solutionPlanLayer?: string;
+  proposalArchetype?: string;
+  domain?: string;
+  platform?: string;
+  clientName?: string;
+  industry?: string;
   approvalStatus?: string;
+  needsReview?: boolean;
   includeContent?: boolean;
   includeHidden?: boolean;
   limit?: number;
@@ -49,12 +57,18 @@ export async function fetchAssets(params?: {
 }) {
   const searchParams = new URLSearchParams();
   if (params?.query?.trim()) searchParams.set("query", params.query.trim());
-  if (params?.taxonomyCategory && params.taxonomyCategory !== "All") {
-    searchParams.set("taxonomy_category", params.taxonomyCategory);
-  }
+  if (params?.taxonomyCategory) searchParams.set("taxonomy_category", params.taxonomyCategory);
+  if (params?.slideType) searchParams.set("slide_type", params.slideType);
+  if (params?.solutionPlanLayer) searchParams.set("solution_plan_layer", params.solutionPlanLayer);
+  if (params?.proposalArchetype) searchParams.set("proposal_archetype", params.proposalArchetype);
+  if (params?.domain) searchParams.set("domain", params.domain);
+  if (params?.platform) searchParams.set("platform", params.platform);
+  if (params?.clientName) searchParams.set("client_name", params.clientName);
+  if (params?.industry) searchParams.set("industry", params.industry);
   if (params?.approvalStatus && params.approvalStatus !== "All") {
     searchParams.set("approval_status", params.approvalStatus);
   }
+  if (params?.needsReview != null) searchParams.set("needs_review", String(params.needsReview));
   if (params?.includeContent) searchParams.set("include_content", "true");
   if (params?.includeHidden) searchParams.set("include_hidden", "true");
   if (params?.limit) searchParams.set("limit", String(params.limit));
