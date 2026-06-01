@@ -3,6 +3,7 @@ import type {
   AssetFacets,
   CatalogDetail,
   CatalogSummary,
+  KnowledgeAsset,
   Pursuit,
   SearchSuggestion,
   SlideAsset,
@@ -311,6 +312,89 @@ export async function uploadDeckAsync(file: File): Promise<{ task_id: string }> 
   const body = new FormData();
   body.append("file", file);
   const response = await fetch(apiUrl("/api/upload/deck/async"), {
+    method: "POST",
+    body
+  });
+  if (!response.ok) {
+    throw new Error(`Upload failed with status ${response.status}`);
+  }
+  return response.json() as Promise<{ task_id: string }>;
+}
+
+export async function fetchKnowledgeAssets(params?: {
+  query?: string;
+  assetKind?: string;
+  taxonomyCategory?: string;
+  domain?: string;
+  platform?: string;
+  approvalStatus?: string;
+  includeHidden?: boolean;
+  limit?: number;
+  offset?: number;
+}) {
+  const searchParams = new URLSearchParams();
+  if (params?.query?.trim()) searchParams.set("query", params.query.trim());
+  if (params?.assetKind) searchParams.set("asset_kind", params.assetKind);
+  if (params?.taxonomyCategory) searchParams.set("taxonomy_category", params.taxonomyCategory);
+  if (params?.domain) searchParams.set("domain", params.domain);
+  if (params?.platform) searchParams.set("platform", params.platform);
+  if (params?.approvalStatus && params.approvalStatus !== "All") {
+    searchParams.set("approval_status", params.approvalStatus);
+  }
+  if (params?.includeHidden) searchParams.set("include_hidden", "true");
+  if (params?.limit) searchParams.set("limit", String(params.limit));
+  if (params?.offset) searchParams.set("offset", String(params.offset));
+  const queryString = searchParams.toString();
+  return apiJson<{ items: KnowledgeAsset[]; total: number }>(
+    `/api/knowledge-assets${queryString ? `?${queryString}` : ""}`
+  );
+}
+
+export async function fetchKnowledgeAsset(assetId: string) {
+  return apiJson<KnowledgeAsset>(`/api/knowledge-assets/${assetId}`);
+}
+
+export async function updateKnowledgeAsset(
+  assetId: string,
+  payload: Partial<
+    Pick<
+      KnowledgeAsset,
+      "title" | "summary" | "taxonomyCategory" | "domain" | "platform" | "tags" | "approvalStatus" | "needsReview" | "hiddenFromGallery"
+    >
+  >
+) {
+  return apiJson<KnowledgeAsset>(`/api/knowledge-assets/${assetId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function deleteKnowledgeAsset(assetId: string) {
+  const response = await fetch(apiUrl(`/api/knowledge-assets/${assetId}`), {
+    method: "DELETE"
+  });
+  if (!response.ok) {
+    throw new Error(`Delete knowledge asset failed with status ${response.status}`);
+  }
+}
+
+export async function uploadDocument(file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  const response = await fetch(apiUrl("/api/knowledge-assets/upload"), {
+    method: "POST",
+    body
+  });
+  if (!response.ok) {
+    throw new Error(`Upload failed with status ${response.status}`);
+  }
+  return response.json() as Promise<KnowledgeAsset[]>;
+}
+
+export async function uploadDocumentAsync(file: File): Promise<{ task_id: string }> {
+  const body = new FormData();
+  body.append("file", file);
+  const response = await fetch(apiUrl("/api/knowledge-assets/upload/async"), {
     method: "POST",
     body
   });

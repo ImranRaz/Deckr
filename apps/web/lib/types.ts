@@ -181,3 +181,31 @@ export type CatalogDetail = {
   catalog: CatalogSummary;
   slides: SlideAsset[];
 };
+
+export type KnowledgeAssetKind = "document" | "spreadsheet" | "reference_data";
+
+export type KnowledgeAsset = {
+  id: string;
+  sourceFileId: string;
+  assetKind: KnowledgeAssetKind;
+  title: string;
+  summary: string;
+  extractedText: string;
+  sheetName?: string | null;
+  rowCount?: number | null;
+  columnHeaders?: string[] | null;
+  sampleRows?: string[][] | null;
+  fullRows?: string[][] | null;
+  pageCount?: number | null;
+  taxonomyCategory?: string | null;
+  domain?: string | null;
+  platform?: string | null;
+  tags: string[];
+  approvalStatus: ApprovalStatus;
+  confidenceScore?: number | null;
+  needsReview: boolean;
+  hiddenFromGallery: boolean;
+  originalFilename?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};

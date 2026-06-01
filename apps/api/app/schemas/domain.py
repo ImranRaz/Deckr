@@ -98,6 +98,61 @@ class AssetFacetsRead(DeckrModel):
     section_contexts: list[str] = Field(default_factory=list)
 
 
+class KnowledgeAssetRead(DeckrModel):
+    id: str
+    source_file_id: str
+    asset_kind: str
+    title: str
+    summary: str
+    extracted_text: str
+    sheet_name: str | None = None
+    row_count: int | None = None
+    column_headers: list[str] | None = None
+    sample_rows: list[list[str]] | None = None
+    full_rows: list[list[str]] | None = None
+    page_count: int | None = None
+    taxonomy_category: str | None = None
+    domain: str | None = None
+    platform: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    approval_status: ApprovalStatus = ApprovalStatus.DRAFT
+    confidence_score: float | None = None
+    needs_review: bool = False
+    hidden_from_gallery: bool = False
+    original_filename: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class KnowledgeAssetUpdate(DeckrModel):
+    title: str | None = None
+    summary: str | None = None
+    taxonomy_category: str | None = None
+    domain: str | None = None
+    platform: str | None = None
+    tags: list[str] | None = None
+    approval_status: ApprovalStatus | None = None
+    needs_review: bool | None = None
+    hidden_from_gallery: bool | None = None
+
+
+class KnowledgeAssetList(DeckrModel):
+    items: list[KnowledgeAssetRead]
+    total: int
+
+
+class KnowledgeAssetQuery(DeckrModel):
+    query: str | None = None
+    asset_kind: str | None = None
+    taxonomy_category: str | None = None
+    domain: str | None = None
+    platform: str | None = None
+    approval_status: ApprovalStatus | None = None
+    include_hidden: bool = False
+    limit: int = Field(default=40, ge=1, le=250)
+    offset: int = Field(default=0, ge=0)
+
+
 class AssetQuery(DeckrModel):
     query: str | None = None
     include_hidden: bool = False

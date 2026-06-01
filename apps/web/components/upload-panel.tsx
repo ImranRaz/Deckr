@@ -5,7 +5,14 @@ import { FileUp, Loader2, UploadCloud } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { UploadProgress } from "@/components/upload-progress";
-import { uploadDeckAsync } from "@/lib/api";
+import { uploadDeckAsync, uploadDocumentAsync } from "@/lib/api";
+
+const DOCUMENT_EXTENSIONS = [".xlsx", ".xls", ".pdf", ".docx", ".txt"];
+
+function isDocumentFile(filename: string): boolean {
+  const lower = filename.toLowerCase();
+  return DOCUMENT_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
 
 type UploadState = "idle" | "ready" | "uploading" | "processing" | "complete" | "error";
 
@@ -16,12 +23,15 @@ export function UploadPanel({ onUploaded }: { onUploaded?: () => void }) {
   const [message, setMessage] = useState("Drop a proposal deck or choose a file");
   const [taskId, setTaskId] = useState<string | null>(null);
 
+  const isDocument = file ? isDocumentFile(file.name) : false;
+
   async function upload() {
     if (!file) return;
     setState("uploading");
     setMessage("Uploading file...");
     try {
-      const { task_id } = await uploadDeckAsync(file);
+      const uploadFn = isDocumentFile(file.name) ? uploadDocumentAsync : uploadDeckAsync;
+      const { task_id } = await uploadFn(file);
       setTaskId(task_id);
       setState("processing");
     } catch (error) {
@@ -32,7 +42,7 @@ export function UploadPanel({ onUploaded }: { onUploaded?: () => void }) {
 
   function handleComplete() {
     setState("complete");
-    setMessage("Deck cataloged successfully");
+    setMessage(isDocument ? "Document cataloged successfully" : "Deck cataloged successfully");
     setTaskId(null);
     onUploaded?.();
     setTimeout(() => {
@@ -43,11 +53,15 @@ export function UploadPanel({ onUploaded }: { onUploaded?: () => void }) {
   }
 
   if (state === "processing" && taskId) {
+    const progressEndpoint = isDocument
+      ? `/api/knowledge-assets/progress/${taskId}`
+      : `/api/upload/progress/${taskId}`;
     return (
       <div className="w-full border border-border bg-surface">
         <UploadProgress
           taskId={taskId}
           fileName={file?.name ?? ""}
+          progressEndpoint={progressEndpoint}
           onComplete={handleComplete}
         />
       </div>
@@ -86,8 +100,8 @@ export function UploadPanel({ onUploaded }: { onUploaded?: () => void }) {
         </div>
         <div className="mt-4 text-base font-semibold text-foreground">{message}</div>
         <div className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
-          PPTX files are parsed into slide-level records. PDF, DOCX, and XLSX files are stored for
-          the RFP and source-file pipeline.
+          PPTX files are parsed into slide-level records. Excel, PDF, and DOCX files are extracted
+          as searchable knowledge assets.
         </div>
       </button>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -96,7 +110,7 @@ export function UploadPanel({ onUploaded }: { onUploaded?: () => void }) {
         </div>
         <Button onClick={upload} variant="primary" disabled={!file || state === "uploading"}>
           {state === "uploading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
-          Catalog deck
+          {isDocument ? "Catalog document" : "Catalog deck"}
         </Button>
       </div>
     </div>

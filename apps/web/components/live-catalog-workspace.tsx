@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
+  FileText,
   Filter,
   Layers3,
   LayoutGrid,
@@ -16,6 +17,7 @@ import {
 
 import { useSlideBasket } from "@/components/catalog-basket";
 import { CatalogSearchInput } from "@/components/catalog-search-input";
+import { KnowledgeAssetCard } from "@/components/knowledge-asset-card";
 import { FilterPanel, type ActiveFilters, EMPTY_FILTERS, countActiveFilters } from "@/components/filter-panel";
 import { DeckCatalogCard } from "@/components/deck-catalog-card";
 import { GallerySizeControl } from "@/components/gallery-size-control";
@@ -30,7 +32,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { fetchAssetFacets, fetchAssets, fetchCatalogs } from "@/lib/api";
+import { fetchAssetFacets, fetchAssets, fetchCatalogs, fetchKnowledgeAssets } from "@/lib/api";
 import {
   type GalleryTileSize,
   galleryGridClass,
@@ -39,7 +41,7 @@ import {
   slideCardUsesDense,
   storeGallerySize
 } from "@/lib/gallery-size";
-import type { ApprovalStatus, AssetFacets, CatalogSummary, SlideAsset } from "@/lib/types";
+import type { ApprovalStatus, AssetFacets, CatalogSummary, KnowledgeAsset, SlideAsset } from "@/lib/types";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { cn } from "@/lib/utils";
@@ -47,7 +49,7 @@ import { cn } from "@/lib/utils";
 const SLIDES_PAGE_SIZE = 30;
 
 type CatalogViewMode = "gallery" | "compact";
-type CatalogBrowseMode = "slides" | "decks";
+type CatalogBrowseMode = "slides" | "decks" | "documents";
 
 export function LiveCatalogWorkspace() {
   const router = useRouter();
@@ -69,6 +71,10 @@ export function LiveCatalogWorkspace() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [viewMode, setViewMode] = useState<CatalogViewMode>("gallery");
   const [gallerySize, setGallerySize] = useState<GalleryTileSize>("large");
+
+  const [knowledgeAssets, setKnowledgeAssets] = useState<KnowledgeAsset[]>([]);
+  const [docsTotal, setDocsTotal] = useState(0);
+  const [docsLoading, setDocsLoading] = useState(false);
 
   const [decksLoading, setDecksLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -158,6 +164,39 @@ export function LiveCatalogWorkspace() {
     }
   }, [query]);
 
+  const refreshDocuments = useCallback(async () => {
+    setDocsLoading(true);
+    try {
+      const response = await fetchKnowledgeAssets({
+        query: debouncedQuery.trim() || undefined,
+        domain: activeFilters.domains.join(",") || undefined,
+        platform: activeFilters.platforms.join(",") || undefined,
+        taxonomyCategory: activeFilters.taxonomyCategories.join(",") || undefined,
+        approvalStatus: activeFilters.approvalStatus || undefined,
+        limit: 40,
+      });
+      setKnowledgeAssets(response.items);
+      setDocsTotal(response.total);
+      setOnline(true);
+      setMessage(
+        response.total
+          ? debouncedQuery.trim()
+            ? `${response.total} matching document${response.total === 1 ? "" : "s"}`
+            : ""
+          : debouncedQuery.trim()
+            ? "No documents match your search."
+            : "No knowledge assets yet. Upload an Excel, PDF, or DOCX file to start."
+      );
+    } catch {
+      setKnowledgeAssets([]);
+      setDocsTotal(0);
+      setOnline(false);
+      setMessage("API unavailable. Start the backend to view knowledge assets.");
+    } finally {
+      setDocsLoading(false);
+    }
+  }, [debouncedQuery, activeFilters]);
+
   useEffect(() => {
     setGallerySize(readStoredGallerySize());
     void fetchAssetFacets()
@@ -170,8 +209,12 @@ export function LiveCatalogWorkspace() {
       void refreshDecks();
       return;
     }
+    if (browseMode === "documents") {
+      void refreshDocuments();
+      return;
+    }
     void loadSlides(true);
-  }, [browseMode, debouncedQuery, activeFilters, loadSlides, refreshDecks]);
+  }, [browseMode, debouncedQuery, activeFilters, loadSlides, refreshDecks, refreshDocuments]);
 
   useEffect(() => {
     if (browseMode !== "slides" || initialLoading || loadingMore || !hasMoreSlides) return;
@@ -202,6 +245,10 @@ export function LiveCatalogWorkspace() {
       void refreshDecks();
       return;
     }
+    if (browseMode === "documents") {
+      void refreshDocuments();
+      return;
+    }
     void loadSlides(true);
   }
 
@@ -229,9 +276,9 @@ export function LiveCatalogWorkspace() {
   }
 
   const showGallerySizeControl =
-    browseMode === "decks" || (browseMode === "slides" && viewMode === "gallery");
+    browseMode === "decks" || browseMode === "documents" || (browseMode === "slides" && viewMode === "gallery");
 
-  const loading = browseMode === "decks" ? decksLoading : initialLoading;
+  const loading = browseMode === "decks" ? decksLoading : browseMode === "documents" ? docsLoading : initialLoading;
 
   function openAsset(asset: SlideAsset) {
     router.push(`/catalog/${asset.id}`);
@@ -295,6 +342,13 @@ export function LiveCatalogWorkspace() {
               >
                 Decks
               </ToggleGroupItem>
+              <ToggleGroupItem
+                title="Documents"
+                pressed={browseMode === "documents"}
+                onClick={() => setBrowseMode("documents")}
+              >
+                Documents
+              </ToggleGroupItem>
             </ToggleGroup>
 
             <ToggleGroup
@@ -333,11 +387,19 @@ export function LiveCatalogWorkspace() {
           <span>
             {browseMode === "decks"
               ? `${catalogs.length} uploaded catalog${catalogs.length === 1 ? "" : "s"}`
-              : initialLoading && !assets.length
-                ? "Searching catalog..."
-                : `${slideTotal} slide asset${slideTotal === 1 ? "" : "s"}${
-                    assets.length < slideTotal ? ` · showing ${assets.length}` : ""
-                  }`}
+              : browseMode === "documents"
+                ? docsLoading
+                  ? "Loading documents..."
+                  : (() => {
+                      const fileCount = new Set(knowledgeAssets.map(a => a.sourceFileId)).size;
+                      return `${fileCount} document${fileCount === 1 ? "" : "s"}`;
+                    })()
+
+                : initialLoading && !assets.length
+                  ? "Searching catalog..."
+                  : `${slideTotal} slide asset${slideTotal === 1 ? "" : "s"}${
+                      assets.length < slideTotal ? ` · showing ${assets.length}` : ""
+                    }`}
           </span>
           {message ? (
             <span className="inline-flex items-center gap-2">
@@ -416,6 +478,46 @@ export function LiveCatalogWorkspace() {
             Upload a PPTX deck or adjust your search filters.
           </p>
         </div>
+      ) : null}
+
+      {browseMode === "documents" && !docsLoading && knowledgeAssets.length > 0 ? (
+        <div className={galleryGridClass(gallerySize)}>
+          {(() => {
+            const grouped = new Map<string, KnowledgeAsset[]>();
+            for (const asset of knowledgeAssets) {
+              if (!grouped.has(asset.sourceFileId)) grouped.set(asset.sourceFileId, []);
+              grouped.get(asset.sourceFileId)!.push(asset);
+            }
+            return Array.from(grouped.entries()).map(([fileId, fileAssets]) => {
+              const first = fileAssets[0];
+              return (
+                <KnowledgeAssetCard
+                  key={fileId}
+                  asset={first}
+                  sheetCount={fileAssets.length}
+                  totalRows={fileAssets.reduce((sum, a) => sum + (a.rowCount ?? 0), 0)}
+                  onClick={() => router.push(`/catalog/doc/file/${first.sourceFileId}`)}
+                />
+              );
+            });
+          })()}
+        </div>
+      ) : null}
+
+      {browseMode === "documents" && !docsLoading && !knowledgeAssets.length ? (
+        <div className="rounded-lg border border-dashed border-border bg-surface p-8 text-center">
+          <FileText className="mx-auto h-8 w-8 text-muted-foreground" />
+          <h2 className="mt-3 text-sm font-semibold">No knowledge assets found</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {debouncedQuery.trim()
+              ? "Try a different search term or clear your filters."
+              : "Upload an Excel, PDF, or DOCX file to start building your practice knowledge base."}
+          </p>
+        </div>
+      ) : null}
+
+      {browseMode === "documents" && docsLoading ? (
+        <SlideGallerySkeleton gallerySize={gallerySize} count={12} />
       ) : null}
 
       {browseMode === "slides" && initialLoading ? (

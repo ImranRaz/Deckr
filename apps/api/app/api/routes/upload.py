@@ -77,13 +77,22 @@ def delete_uploaded_deck(
         raise HTTPException(status_code=404, detail="Source deck not found.")
 
 
+def _require_pptx(filename: str | None) -> None:
+    if not filename:
+        raise HTTPException(status_code=400, detail="A filename is required.")
+    if not filename.lower().endswith(".pptx"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only .pptx files are accepted here. Use the document upload for Excel, PDF, and DOCX files.",
+        )
+
+
 @router.post("/deck", response_model=DeckUploadResponse, status_code=status.HTTP_201_CREATED)
 async def upload_deck(
     file: UploadFile = File(...),
     catalog: CatalogService = Depends(get_catalog_service),
 ) -> DeckUploadResponse:
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="A filename is required.")
+    _require_pptx(file.filename)
 
     storage_path, size_bytes, checksum = await LocalStorage().save_upload(file, "decks")
     source_file, source_deck, slides, notes = catalog.ingest_deck(
@@ -106,8 +115,7 @@ async def upload_deck_async(
     file: UploadFile = File(...),
 ) -> dict:
     """Upload a deck with background processing. Returns a task_id for SSE progress tracking."""
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="A filename is required.")
+    _require_pptx(file.filename)
 
     storage_path, size_bytes, checksum = await LocalStorage().save_upload(file, "decks")
     task_id = str(uuid4())

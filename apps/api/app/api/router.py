@@ -1,6 +1,15 @@
 from fastapi import APIRouter
 
-from app.api.routes import assets, catalogs, collections, export, pursuits, search, upload
+from app.api.routes import (
+    assets,
+    catalogs,
+    collections,
+    export,
+    knowledge_assets,
+    pursuits,
+    search,
+    upload,
+)
 
 api_router = APIRouter()
 api_router.include_router(catalogs.router, prefix="/catalogs", tags=["catalogs"])
@@ -10,4 +19,6 @@ api_router.include_router(search.router, prefix="/search", tags=["search"])
 api_router.include_router(collections.router, prefix="/collections", tags=["collections"])
 api_router.include_router(export.router, prefix="/export", tags=["export"])
 api_router.include_router(pursuits.router, prefix="/pursuits", tags=["pursuits"])
-
+api_router.include_router(
+    knowledge_assets.router, prefix="/knowledge-assets", tags=["knowledge-assets"]
+)

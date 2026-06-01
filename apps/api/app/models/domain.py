@@ -4,7 +4,17 @@ from datetime import UTC, datetime
 from enum import Enum
 from uuid import uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -48,6 +58,7 @@ class SourceFile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     decks: Mapped[list[SourceDeck]] = relationship(back_populates="source_file")
+    knowledge_assets: Mapped[list[KnowledgeAsset]] = relationship(back_populates="source_file")
 
 
 class SourceDeck(Base):
@@ -97,7 +108,9 @@ class SlideAsset(Base):
     domain: Mapped[str | None] = mapped_column(String(120))
     platform: Mapped[str | None] = mapped_column(String(120))
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
-    editability_score: Mapped[str] = mapped_column(String(32), default=EditabilityScore.MEDIUM.value)
+    editability_score: Mapped[str] = mapped_column(
+        String(32), default=EditabilityScore.MEDIUM.value
+    )
     approval_status: Mapped[str] = mapped_column(String(32), default=ApprovalStatus.DRAFT.value)
     reuse_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -113,6 +126,43 @@ class SlideAsset(Base):
     @property
     def source_deck_client_name(self) -> str | None:
         return self.source_deck.client_name if self.source_deck else None
+
+
+class KnowledgeAsset(Base):
+    __tablename__ = "knowledge_assets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    source_file_id: Mapped[str] = mapped_column(ForeignKey("source_files.id"), nullable=False)
+    asset_kind: Mapped[str] = mapped_column(String(64), nullable=False, default="document")
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    extracted_text: Mapped[str] = mapped_column(Text, default="")
+
+    sheet_name: Mapped[str | None] = mapped_column(String(255))
+    row_count: Mapped[int | None] = mapped_column(Integer)
+    column_headers: Mapped[list | None] = mapped_column(JSON)
+    sample_rows: Mapped[list | None] = mapped_column(JSON)
+    full_rows: Mapped[list | None] = mapped_column(JSON)
+
+    page_count: Mapped[int | None] = mapped_column(Integer)
+
+    taxonomy_category: Mapped[str | None] = mapped_column(String(120))
+    domain: Mapped[str | None] = mapped_column(String(120))
+    platform: Mapped[str | None] = mapped_column(String(120))
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    approval_status: Mapped[str] = mapped_column(String(32), default=ApprovalStatus.DRAFT.value)
+    confidence_score: Mapped[float | None] = mapped_column(Float)
+    needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    hidden_from_gallery: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    source_file: Mapped[SourceFile] = relationship(back_populates="knowledge_assets")
+
+    @property
+    def original_filename(self) -> str | None:
+        return self.source_file.original_name if self.source_file else None
 
 
 class SlideTemplate(Base):
@@ -222,7 +272,9 @@ class Collection(Base):
 
 class CollectionItem(Base):
     __tablename__ = "collection_items"
-    __table_args__ = (UniqueConstraint("collection_id", "slide_asset_id", name="uq_collection_slide"),)
+    __table_args__ = (
+        UniqueConstraint("collection_id", "slide_asset_id", name="uq_collection_slide"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
     collection_id: Mapped[str] = mapped_column(ForeignKey("collections.id"), nullable=False)

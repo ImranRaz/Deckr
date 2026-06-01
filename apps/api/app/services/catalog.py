@@ -9,7 +9,14 @@ from sqlalchemy import String, cast, delete, func, or_, select, text, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
-from app.models.domain import Collection, CollectionItem, SlideAsset, SourceDeck, SourceFile
+from app.models.domain import (
+    Collection,
+    CollectionItem,
+    KnowledgeAsset,
+    SlideAsset,
+    SourceDeck,
+    SourceFile,
+)
 from app.schemas.domain import (
     AssetQuery,
     CatalogQuery,
@@ -17,12 +24,15 @@ from app.schemas.domain import (
     CollectionItemCreate,
     CollectionItemMove,
     CollectionUpdate,
+    KnowledgeAssetQuery,
+    KnowledgeAssetUpdate,
     SlideAssetUpdate,
     SourceDeckUpdate,
 )
 from app.services.ai import AiProvider
 from app.services.metadata import MetadataService
 from app.services.progress import ProgressTracker
+from app.services.document_extraction import DocumentExtractionService
 from app.services.slide_extraction import SlideExtractionService
 from app.services.thumbnails import SlideThumbnailService
 
@@ -52,7 +62,13 @@ class CatalogService:
         slide_count = len(extracted_slides)
 
         if progress:
-            progress.emit("extracting", current=slide_count, total=slide_count, progress=15, message=f"Extracted {slide_count} slides")
+            progress.emit(
+                "extracting",
+                current=slide_count,
+                total=slide_count,
+                progress=15,
+                message=f"Extracted {slide_count} slides",
+            )
 
         source_file = SourceFile(
             original_name=original_name,
@@ -65,8 +81,12 @@ class CatalogService:
         source_deck = SourceDeck(
             source_file=source_file,
             name=Path(original_name).stem,
-            client_name=self._infer_client_name(original_name, extracted_slides[0].text if extracted_slides else ""),
-            deck_content_type=self._infer_deck_content_type(original_name, extracted_slides[0].text if extracted_slides else ""),
+            client_name=self._infer_client_name(
+                original_name, extracted_slides[0].text if extracted_slides else ""
+            ),
+            deck_content_type=self._infer_deck_content_type(
+                original_name, extracted_slides[0].text if extracted_slides else ""
+            ),
             slide_count=slide_count,
         )
         self.db.add(source_file)
@@ -74,7 +94,13 @@ class CatalogService:
         self.db.flush()
 
         if progress:
-            progress.emit("rendering", current=0, total=slide_count, progress=20, message="Rendering slide thumbnails")
+            progress.emit(
+                "rendering",
+                current=0,
+                total=slide_count,
+                progress=20,
+                message="Rendering slide thumbnails",
+            )
 
         thumbnail_paths, thumbnail_notes = self.thumbnail_service.render_pptx(
             deck_path=storage_path,
@@ -84,8 +110,20 @@ class CatalogService:
         notes.extend(thumbnail_notes)
 
         if progress:
-            progress.emit("rendering", current=slide_count, total=slide_count, progress=55, message=f"Rendered {len(thumbnail_paths)} thumbnails")
-            progress.emit("classifying", current=0, total=slide_count, progress=60, message="Classifying slide metadata")
+            progress.emit(
+                "rendering",
+                current=slide_count,
+                total=slide_count,
+                progress=55,
+                message=f"Rendered {len(thumbnail_paths)} thumbnails",
+            )
+            progress.emit(
+                "classifying",
+                current=0,
+                total=slide_count,
+                progress=60,
+                message="Classifying slide metadata",
+            )
 
         metadata_items = self.metadata_service.classify_deck(
             extracted_slides,
@@ -101,7 +139,8 @@ class CatalogService:
                 title=metadata.title,
                 summary=metadata.summary,
                 extracted_text=extracted.text,
-                thumbnail_path=thumbnail_paths.get(extracted.slide_number) or extracted.thumbnail_path,
+                thumbnail_path=thumbnail_paths.get(extracted.slide_number)
+                or extracted.thumbnail_path,
                 taxonomy_category=metadata.taxonomy_category,
                 slide_type=metadata.slide_type,
                 solution_plan_layer=metadata.solution_plan_layer,
@@ -125,7 +164,13 @@ class CatalogService:
             assets.append(asset)
 
         if progress:
-            progress.emit("classifying", current=slide_count, total=slide_count, progress=90, message="Saving to catalog")
+            progress.emit(
+                "classifying",
+                current=slide_count,
+                total=slide_count,
+                progress=90,
+                message="Saving to catalog",
+            )
 
         self.db.commit()
         self.db.refresh(source_file)
@@ -134,13 +179,230 @@ class CatalogService:
             self.db.refresh(asset)
 
         if progress:
-            progress.emit("complete", current=slide_count, total=slide_count, progress=100, message=f"Cataloged {len(assets)} slides")
+            progress.emit(
+                "complete",
+                current=slide_count,
+                total=slide_count,
+                progress=100,
+                message=f"Cataloged {len(assets)} slides",
+            )
             progress.complete()
 
         return source_file, source_deck, assets, notes
 
+    def ingest_document(
+        self,
+        *,
+        original_name: str,
+        content_type: str | None,
+        storage_path: Path,
+        size_bytes: int,
+        checksum: str,
+        progress: ProgressTracker | None = None,
+    ) -> tuple[SourceFile, list[KnowledgeAsset], list[str]]:
+        if progress:
+            progress.emit("extracting", progress=5, message="Extracting document content")
+
+        doc_extractor = DocumentExtractionService()
+        extracted_docs, notes = doc_extractor.extract(storage_path)
+        total_docs = len(extracted_docs)
+
+        if progress:
+            progress.emit(
+                "extracting",
+                current=total_docs,
+                total=total_docs,
+                progress=40,
+                message=f"Extracted {total_docs} {'sheet' if total_docs == 1 else 'sheets'}"
+                if storage_path.suffix.lower() in (".xlsx", ".xls")
+                else f"Extracted content ({total_docs} section{'s' if total_docs != 1 else ''})",
+            )
+
+        source_file = SourceFile(
+            original_name=original_name,
+            content_type=content_type,
+            storage_path=str(storage_path),
+            size_bytes=size_bytes,
+            checksum=checksum,
+            processing_status="cataloged",
+        )
+        self.db.add(source_file)
+        self.db.flush()
+
+        if progress:
+            progress.emit("classifying", progress=60, message="Classifying document metadata")
+
+        assets: list[KnowledgeAsset] = []
+        for i, doc in enumerate(extracted_docs):
+            metadata = self._classify_document(doc.text, original_name)
+            asset = KnowledgeAsset(
+                source_file_id=source_file.id,
+                asset_kind=doc.asset_kind,
+                title=doc.title,
+                summary=metadata.get("summary", ""),
+                extracted_text=doc.text,
+                sheet_name=doc.sheet_name,
+                row_count=doc.row_count,
+                column_headers=doc.column_headers,
+                sample_rows=doc.sample_rows,
+                full_rows=doc.full_rows,
+                page_count=doc.page_count,
+                taxonomy_category=metadata.get("taxonomy_category"),
+                domain=metadata.get("domain"),
+                platform=metadata.get("platform"),
+                tags=metadata.get("tags", []),
+                confidence_score=metadata.get("confidence_score"),
+                needs_review=True,
+            )
+            self.db.add(asset)
+            assets.append(asset)
+            if progress:
+                progress.emit(
+                    "classifying",
+                    current=i + 1,
+                    total=total_docs,
+                    progress=60 + int(30 * (i + 1) / max(total_docs, 1)),
+                    message=f"Processing {doc.title}",
+                )
+
+        self.db.commit()
+        self.db.refresh(source_file)
+        for asset in assets:
+            self.db.refresh(asset)
+
+        if progress:
+            progress.emit(
+                "complete",
+                current=total_docs,
+                total=total_docs,
+                progress=100,
+                message=f"Cataloged {len(assets)} knowledge asset{'s' if len(assets) != 1 else ''}",
+            )
+            progress.complete()
+
+        return source_file, assets, notes
+
+    def _classify_document(self, text: str, filename: str) -> dict:
+        lower_text = (text + " " + filename).lower()
+        category = None
+        domain = None
+        platform = None
+        tags: list[str] = []
+        confidence = 0.6
+
+        api_keywords = ("api", "endpoint", "rest", "method", "get", "post", "put", "delete")
+        if any(kw in lower_text for kw in api_keywords):
+            category = "API Reference"
+            confidence = 0.8
+
+        doc_keywords = ("documentation", "guide", "manual", "reference", "handbook")
+        if not category and any(kw in lower_text for kw in doc_keywords):
+            category = "Platform Documentation"
+            confidence = 0.7
+
+        config_keywords = ("configuration", "config", "setup", "install", "deploy")
+        if not category and any(kw in lower_text for kw in config_keywords):
+            category = "Configuration Guide"
+            confidence = 0.7
+
+        bp_keywords = ("best practice", "recommendation", "guideline", "standard")
+        if not category and any(kw in lower_text for kw in bp_keywords):
+            category = "Best Practices"
+            confidence = 0.7
+
+        if not category:
+            category = "Platform Documentation"
+            confidence = 0.5
+
+        gw_keywords = ("guidewire", "policycenter", "claimcenter", "billingcenter", "insuretech")
+        if any(kw in lower_text for kw in gw_keywords):
+            domain = "Insurance"
+            platform = "Guidewire"
+            if "policycenter" in lower_text:
+                tags.append("PolicyCenter")
+            if "claimcenter" in lower_text:
+                tags.append("ClaimCenter")
+            if "billingcenter" in lower_text:
+                tags.append("BillingCenter")
+
+        return {
+            "summary": text[:200].strip() if text else "",
+            "taxonomy_category": category,
+            "domain": domain,
+            "platform": platform,
+            "tags": tags,
+            "confidence_score": confidence,
+        }
+
+    def list_knowledge_assets(self, query: KnowledgeAssetQuery) -> tuple[list[KnowledgeAsset], int]:
+        statement = select(KnowledgeAsset).options(selectinload(KnowledgeAsset.source_file))
+        count_statement = select(func.count(KnowledgeAsset.id))
+        filters = self._knowledge_asset_filters(query)
+        for f in filters:
+            statement = statement.where(f)
+            count_statement = count_statement.where(f)
+        statement = (
+            statement.order_by(KnowledgeAsset.created_at.desc())
+            .limit(query.limit)
+            .offset(query.offset)
+        )
+        return list(self.db.scalars(statement).all()), int(self.db.scalar(count_statement) or 0)
+
+    def get_knowledge_asset(self, asset_id: str) -> KnowledgeAsset | None:
+        return self.db.get(KnowledgeAsset, asset_id)
+
+    def update_knowledge_asset(
+        self, asset_id: str, payload: KnowledgeAssetUpdate
+    ) -> KnowledgeAsset | None:
+        asset = self.db.get(KnowledgeAsset, asset_id)
+        if not asset:
+            return None
+        update_data = payload.model_dump(exclude_unset=True)
+        for key, value in update_data.items():
+            setattr(asset, key, value)
+        asset.updated_at = datetime.now(UTC)
+        self.db.commit()
+        self.db.refresh(asset)
+        return asset
+
+    def delete_knowledge_asset(self, asset_id: str) -> bool:
+        asset = self.db.get(KnowledgeAsset, asset_id)
+        if not asset:
+            return False
+        self.db.delete(asset)
+        self.db.commit()
+        return True
+
+    def _knowledge_asset_filters(self, query: KnowledgeAssetQuery) -> list:
+        filters = []
+        if not query.include_hidden:
+            filters.append(KnowledgeAsset.hidden_from_gallery == False)  # noqa: E712
+        if query.asset_kind:
+            filters.append(KnowledgeAsset.asset_kind == query.asset_kind)
+        if query.taxonomy_category:
+            for cat in query.taxonomy_category.split(","):
+                filters.append(KnowledgeAsset.taxonomy_category == cat.strip())
+        if query.domain:
+            filters.append(KnowledgeAsset.domain == query.domain)
+        if query.platform:
+            filters.append(KnowledgeAsset.platform == query.platform)
+        if query.approval_status:
+            filters.append(KnowledgeAsset.approval_status == query.approval_status)
+        if query.query:
+            term = f"%{query.query.strip().lower()}%"
+            filters.append(
+                or_(
+                    func.lower(KnowledgeAsset.title).like(term),
+                    func.lower(KnowledgeAsset.extracted_text).like(term),
+                    func.lower(KnowledgeAsset.summary).like(term),
+                )
+            )
+        return filters
+
     def list_assets(self, query: AssetQuery) -> tuple[list[SlideAsset], int]:
-        statement = select(SlideAsset).join(SourceDeck).options(selectinload(SlideAsset.source_deck))
+        statement = (
+            select(SlideAsset).join(SourceDeck).options(selectinload(SlideAsset.source_deck))
+        )
         count_statement = select(func.count(SlideAsset.id)).join(SourceDeck)
         filters = self._asset_filters(query)
         for item in filters:
@@ -148,7 +410,9 @@ class CatalogService:
             count_statement = count_statement.where(item)
 
         if query.query and self._is_postgres():
-            rank_expr = text("ts_rank(slide_assets.search_vector, plainto_tsquery('english', :q)) DESC").bindparams(q=query.query)
+            rank_expr = text(
+                "ts_rank(slide_assets.search_vector, plainto_tsquery('english', :q)) DESC"
+            ).bindparams(q=query.query)
             statement = statement.order_by(rank_expr, SlideAsset.slide_number.asc())
         else:
             statement = statement.order_by(
@@ -178,9 +442,14 @@ class CatalogService:
             if not value.strip() or key in seen or len(suggestions) >= limit:
                 return
             seen.add(key)
-            suggestions.append({
-                "type": suggestion_type, "label": label, "value": value.strip(), "action": action,
-            })
+            suggestions.append(
+                {
+                    "type": suggestion_type,
+                    "label": label,
+                    "value": value.strip(),
+                    "action": action,
+                }
+            )
 
         filter_fields = [
             ("client", SourceDeck.client_name, "Client"),
@@ -283,7 +552,9 @@ class CatalogService:
             old_status = getattr(previous_approval_status, "value", previous_approval_status)
             approval_status_changed = new_status != old_status
 
-        self._apply_deck_defaults_to_slides(deck, updates, approval_status_changed=approval_status_changed)
+        self._apply_deck_defaults_to_slides(
+            deck, updates, approval_status_changed=approval_status_changed
+        )
         self.db.commit()
         self.db.refresh(deck)
         return deck
@@ -309,7 +580,9 @@ class CatalogService:
                 .where(Collection.preview_slide_asset_id.in_(slide_ids))
                 .values(preview_slide_asset_id=None, updated_at=datetime.now(UTC))
             )
-            self.db.execute(delete(CollectionItem).where(CollectionItem.slide_asset_id.in_(slide_ids)))
+            self.db.execute(
+                delete(CollectionItem).where(CollectionItem.slide_asset_id.in_(slide_ids))
+            )
             self.db.execute(delete(SlideAsset).where(SlideAsset.id.in_(slide_ids)))
 
         self.db.delete(deck)
@@ -352,7 +625,9 @@ class CatalogService:
         )
         return list(self.db.execute(statement).all())
 
-    def list_catalogs(self, query: CatalogQuery) -> tuple[list[tuple[SourceDeck, SourceFile, list[str]]], int]:
+    def list_catalogs(
+        self, query: CatalogQuery
+    ) -> tuple[list[tuple[SourceDeck, SourceFile, list[str]]], int]:
         statement = (
             select(SourceDeck)
             .join(SourceFile, SourceDeck.source_file_id == SourceFile.id)
@@ -366,7 +641,9 @@ class CatalogService:
             statement = statement.where(item)
             count_statement = count_statement.where(item)
 
-        statement = statement.order_by(SourceDeck.created_at.desc()).limit(query.limit).offset(query.offset)
+        statement = (
+            statement.order_by(SourceDeck.created_at.desc()).limit(query.limit).offset(query.offset)
+        )
         decks = list(self.db.scalars(statement).unique().all())
         total = int(self.db.scalar(count_statement) or 0)
         summaries: list[tuple[SourceDeck, SourceFile, list[str]]] = []
@@ -435,7 +712,9 @@ class CatalogService:
             .selectinload(CollectionItem.slide_asset)
             .selectinload(SlideAsset.source_deck)
         )
-        return list(self.db.scalars(statement.order_by(Collection.updated_at.desc())).unique().all())
+        return list(
+            self.db.scalars(statement.order_by(Collection.updated_at.desc())).unique().all()
+        )
 
     def get_collection(self, collection_id: str) -> Collection | None:
         statement = (
@@ -536,7 +815,9 @@ class CatalogService:
         self.db.refresh(item)
         return item
 
-    def reorder_collection_items(self, collection_id: str, item_ids: list[str]) -> Collection | None:
+    def reorder_collection_items(
+        self, collection_id: str, item_ids: list[str]
+    ) -> Collection | None:
         collection = self.get_collection(collection_id)
         if collection is None:
             return None
@@ -567,7 +848,9 @@ class CatalogService:
                 [current for current in collection.items if current.id != item_id],
                 key=lambda current: current.position,
             )
-            collection.preview_slide_asset_id = remaining_items[0].slide_asset_id if remaining_items else None
+            collection.preview_slide_asset_id = (
+                remaining_items[0].slide_asset_id if remaining_items else None
+            )
         collection.updated_at = datetime.now(UTC)
         self.db.delete(item)
         self.db.commit()
@@ -652,6 +935,7 @@ class CatalogService:
                         func.lower(SourceDeck.reusable_evidence_type).like(like),
                     )
                 )
+
         def _multi_filter(column, value: str | None):
             if not value:
                 return
@@ -728,7 +1012,11 @@ class CatalogService:
             "Assumptions": ["Assumptions", "Dependencies", "Clarifications"],
             "Closing / legal": ["Closing / legal", "Closing slide", "Legal disclaimer"],
             "Section divider": ["Section divider", "Divider slide", "Section opener"],
-            "Solution architecture": ["Solution architecture", "Technical architecture", "Platform architecture"],
+            "Solution architecture": [
+                "Solution architecture",
+                "Technical architecture",
+                "Platform architecture",
+            ],
             "Credentials": ["Credentials", "Case study", "Proof point"],
         }
         return synonyms.get(value, [value])
@@ -770,7 +1058,9 @@ class CatalogService:
                 if len(client_tokens) >= 3:
                     break
             if client_tokens:
-                return " ".join(CatalogService._format_client_token(token) for token in client_tokens)
+                return " ".join(
+                    CatalogService._format_client_token(token) for token in client_tokens
+                )
         return None
 
     @staticmethod
@@ -783,7 +1073,9 @@ class CatalogService:
 
     @staticmethod
     def _remove_internal_prefix(value: str) -> str:
-        return re.sub(r"^(pwc|pricewaterhousecoopers)\s*[-_:]\s*", "", value.strip(), flags=re.IGNORECASE)
+        return re.sub(
+            r"^(pwc|pricewaterhousecoopers)\s*[-_:]\s*", "", value.strip(), flags=re.IGNORECASE
+        )
 
     @staticmethod
     def _format_client_token(value: str) -> str:
@@ -794,7 +1086,9 @@ class CatalogService:
     @staticmethod
     def _infer_deck_content_type(original_name: str, first_slide_text: str) -> str:
         haystack = f"{original_name} {first_slide_text}".lower()
-        if any(term in haystack for term in ("brand guideline", "brand guidelines", "visual identity")):
+        if any(
+            term in haystack for term in ("brand guideline", "brand guidelines", "visual identity")
+        ):
             return "Brand guidelines deck"
         if any(term in haystack for term in ("case study", "client story", "success story")):
             return "Case study deck"

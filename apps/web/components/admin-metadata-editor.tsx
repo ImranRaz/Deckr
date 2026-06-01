@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, HelpCircle, Layers3, Loader2, Search, Tags, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileSpreadsheet, HelpCircle, Layers3, Loader2, Search, Tags, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { AdminContextBar } from "@/components/admin/admin-context-bar";
@@ -21,16 +21,18 @@ import {
   type AdminSlideFilter,
   type AdminUrlState
 } from "@/lib/admin-url";
+import { KnowledgeAssetEditor } from "@/components/knowledge-asset-editor";
 import {
   deleteSourceDeck,
   fetchAssetFacets,
   fetchAssets,
+  fetchKnowledgeAssets,
   fetchUploadHistory,
   mediaUrl,
   updateAssetMetadata,
   updateSourceDeckMetadata
 } from "@/lib/api";
-import type { ApprovalStatus, AssetFacets, EditabilityScore, SlideAsset, UploadHistory } from "@/lib/types";
+import type { ApprovalStatus, AssetFacets, EditabilityScore, KnowledgeAsset, SlideAsset, UploadHistory } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 
 type SlideFormState = {
@@ -309,6 +311,10 @@ export function AdminMetadataEditor() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
+  type AdminTab = "decks" | "knowledge";
+  const [adminTab, setAdminTab] = useState<AdminTab>("decks");
+  const [knowledgeItems, setKnowledgeItems] = useState<KnowledgeAsset[]>([]);
+
   const [assets, setAssets] = useState<SlideAsset[]>([]);
   const [uploads, setUploads] = useState<UploadHistory[]>([]);
   const [selectedDeckId, setSelectedDeckId] = useState("");
@@ -355,24 +361,27 @@ export function AdminMetadataEditor() {
   async function refresh() {
     setBusy(true);
     try {
-      const [assetResponse, uploadResponse, facetsResponse] = await Promise.all([
+      const [assetResponse, uploadResponse, facetsResponse, knowledgeResponse] = await Promise.all([
         fetchAssets({ includeContent: true, includeHidden: true, limit: 250 }),
         fetchUploadHistory(),
         fetchAssetFacets(),
+        fetchKnowledgeAssets({ includeHidden: true, limit: 250 }),
       ]);
       setAssets(assetResponse.items);
       setUploads(uploadResponse);
       setFacets(facetsResponse);
+      setKnowledgeItems(knowledgeResponse.items);
 
       const deckIds = new Set(assetResponse.items.map((asset) => asset.sourceDeckId));
       if (selectedDeckId && !deckIds.has(selectedDeckId)) {
         applyAdminState({ deckId: "", slideId: "", viewDeck: false, filter: slideFilter }, { replace: true });
       }
       setOnline(true);
-      setMessage(assetResponse.items.length ? "Live content library" : "No uploaded content yet. Upload a PPTX deck first.");
+      setMessage(assetResponse.items.length || knowledgeResponse.items.length ? "Live content library" : "No uploaded content yet. Upload a file to start.");
     } catch {
       setAssets([]);
       setUploads([]);
+      setKnowledgeItems([]);
       applyAdminState({ deckId: "", slideId: "", viewDeck: false, filter: "all" }, { replace: true });
       setOnline(false);
       setMessage("API unavailable. Start the backend to edit real metadata.");
@@ -858,6 +867,23 @@ export function AdminMetadataEditor() {
 
   return (
     <div className="overflow-hidden border-y border-border bg-background">
+      {/* Tab toggle - always visible above panels */}
+      <div className={cn("flex items-center gap-4 border-b border-border px-4 py-3 sm:px-6", adminContentWidth)}>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-semibold">Uploaded content</h2>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{message}</p>
+        </div>
+        <ToggleGroup>
+          <ToggleGroupItem pressed={adminTab === "decks"} onClick={() => { setAdminTab("decks"); clearSelection(); }}>
+            Decks ({filteredContent.length})
+          </ToggleGroupItem>
+          <ToggleGroupItem pressed={adminTab === "knowledge"} onClick={() => { setAdminTab("knowledge"); clearSelection(); }}>
+            Knowledge Assets ({knowledgeItems.length})
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <Badge tone={online ? "green" : "amber"}>{online ? "Live" : "Offline"}</Badge>
+      </div>
+
       <div className="relative min-h-[calc(100dvh-13rem)] overflow-hidden">
         {navDepth === 2 ? (
           <button
@@ -872,25 +898,18 @@ export function AdminMetadataEditor() {
         <aside
           className={cn(
             "absolute inset-y-0 inset-x-0 z-0 flex flex-col bg-background transition-all duration-300 ease-out",
-            navDepth === 0 && "translate-x-0 opacity-100",
-            navDepth >= 1 && "pointer-events-none -translate-x-full opacity-0"
+            navDepth === 0 && adminTab === "decks" && "translate-x-0 opacity-100",
+            (navDepth >= 1 || adminTab === "knowledge") && "pointer-events-none -translate-x-full opacity-0"
           )}
         >
           <div className={cn("flex h-full min-h-0 flex-col p-4 sm:px-6", adminContentWidth)}>
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold">Uploaded content</h2>
-              <p className="mt-1 truncate text-xs text-muted-foreground">{message}</p>
-            </div>
-            <Badge tone={online ? "green" : "amber"}>{online ? "Live" : "Offline"}</Badge>
-          </div>
-          <div className="relative mt-4">
+          <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={contentQuery}
               onChange={(event) => setContentQuery(event.target.value)}
               className="pl-9"
-              placeholder="Find upload"
+              placeholder="Find deck"
             />
           </div>
           <div className="deckr-scrollbar mt-4 min-h-0 flex-1 overflow-auto pr-1">
@@ -948,13 +967,20 @@ export function AdminMetadataEditor() {
               })}
               {!filteredContent.length ? (
                 <div className="rounded-xl border border-dashed border-border bg-surface p-4 text-sm leading-6 text-muted-foreground sm:col-span-2">
-                  No uploaded content to edit yet. Upload a PPTX deck first.
+                  No uploaded decks to edit yet. Upload a PPTX deck first.
                 </div>
               ) : null}
             </div>
           </div>
           </div>
         </aside>
+
+        {/* Knowledge Asset Editor (replaces Panel 0 when knowledge tab active) */}
+        {adminTab === "knowledge" && navDepth === 0 && (
+          <div className="absolute inset-0 z-0 bg-background">
+            <KnowledgeAssetEditor />
+          </div>
+        )}
 
         {/* Panel 1: Slide navigator */}
         {selectedContent ? (

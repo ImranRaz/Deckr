@@ -27,10 +27,12 @@ const STAGE_META: Record<Stage, { label: string; icon: typeof Upload }> = {
 export function UploadProgress({
   taskId,
   fileName,
+  progressEndpoint,
   onComplete,
 }: {
   taskId: string;
   fileName: string;
+  progressEndpoint?: string;
   onComplete?: () => void;
 }) {
   const [stage, setStage] = useState<Stage>("uploading");
@@ -42,7 +44,8 @@ export function UploadProgress({
   const completeCalledRef = useRef(false);
 
   useEffect(() => {
-    const source = new EventSource(apiUrl(`/api/upload/progress/${taskId}`));
+    const endpoint = progressEndpoint ?? `/api/upload/progress/${taskId}`;
+    const source = new EventSource(apiUrl(endpoint));
 
     source.addEventListener("progress", (event) => {
       const data: ProgressEvent = JSON.parse(event.data);
@@ -67,7 +70,7 @@ export function UploadProgress({
     };
 
     return () => source.close();
-  }, [taskId, onComplete]);
+  }, [taskId, progressEndpoint, onComplete]);
 
   const stageMeta = STAGE_META[stage] || STAGE_META.uploading;
   const Icon = stageMeta.icon;
@@ -114,7 +117,7 @@ export function UploadProgress({
         <div className="text-sm font-medium text-foreground">{stageMeta.label}</div>
         {total > 0 && stage !== "complete" && (
           <div className="text-xs text-muted-foreground tabular-nums">
-            {current} of {total} slides
+            {current} of {total}
           </div>
         )}
         <div className="text-xs text-muted-foreground">{message}</div>
@@ -131,7 +134,7 @@ export function UploadProgress({
         </div>
         <div className="mt-1.5 flex justify-between text-xs tabular-nums text-muted-foreground">
           <span>{progress}%</span>
-          {total > 0 && <span>{total} slides</span>}
+          {total > 0 && <span>{total} items</span>}
         </div>
       </div>
     </div>
