@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { Database, KeyRound, ListTree, ServerCog } from "lucide-react";
 
 import { AdminMetadataEditor } from "@/components/admin-metadata-editor";
+import { AdminTemplateManager } from "@/components/admin-template-manager";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 
@@ -93,10 +94,10 @@ export default function AdminPage() {
           <section className="xl:col-span-2">
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-muted-foreground" />
-              <h2 className="text-sm font-semibold">Template governance</h2>
+              <h2 className="text-sm font-semibold">Brand templates</h2>
             </div>
-            <div className="mt-4 border border-dashed border-border bg-background p-4 text-sm leading-6 text-muted-foreground">
-              No live slide templates have been uploaded yet. Template governance will use real template records once the template ingestion workflow is added.
+            <div className="mt-4">
+              <AdminTemplateManager />
             </div>
           </section>
         </div>

@@ -152,6 +152,19 @@ export type Template = {
   status: ApprovalStatus;
 };
 
+export type BrandTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  role: "overall" | "graphic";
+  isActive: boolean;
+  layoutCount: number;
+  slideWidthEmu: number;
+  slideHeightEmu: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type CatalogSummary = {
   id: string;
   sourceFileId: string;

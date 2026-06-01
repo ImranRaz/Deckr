@@ -300,6 +300,28 @@ class ExportRequest(DeckrModel):
     file_name: str = "deckr-export.pptx"
 
 
+class RebasedExportRequest(DeckrModel):
+    collection_id: str | None = None
+    asset_ids: list[str] = Field(default_factory=list)
+    file_name: str = "deckr-branded-export.pptx"
+    overall_template_id: str | None = None
+    graphic_template_id: str | None = None
+
+
+class BrandTemplateRead(DeckrModel):
+    id: str
+    name: str
+    description: str = ""
+    role: str
+    storage_path: str
+    is_active: bool
+    layout_count: int
+    slide_width_emu: int
+    slide_height_emu: int
+    created_at: datetime
+    updated_at: datetime
+
+
 class PursuitCreate(DeckrModel):
     name: str
     client_name: str

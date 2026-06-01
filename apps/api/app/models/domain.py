@@ -176,6 +176,22 @@ class SlideTemplate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class BrandTemplate(Base):
+    __tablename__ = "brand_templates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_string)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="overall")
+    storage_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    layout_count: Mapped[int] = mapped_column(Integer, default=0)
+    slide_width_emu: Mapped[int] = mapped_column(Integer, default=12192000)
+    slide_height_emu: Mapped[int] = mapped_column(Integer, default=6858000)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ProposalArchetype(Base):
     __tablename__ = "proposal_archetypes"
 

@@ -8,6 +8,7 @@ from app.api.routes import (
     knowledge_assets,
     pursuits,
     search,
+    templates,
     upload,
 )
 
@@ -22,3 +23,4 @@ api_router.include_router(pursuits.router, prefix="/pursuits", tags=["pursuits"]
 api_router.include_router(
     knowledge_assets.router, prefix="/knowledge-assets", tags=["knowledge-assets"]
 )
+api_router.include_router(templates.router, prefix="/templates", tags=["templates"])

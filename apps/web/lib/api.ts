@@ -419,3 +419,56 @@ export async function exportPptx(payload: {
   }
   return response.blob();
 }
+
+export async function exportPptxRebased(payload: {
+  collectionId?: string;
+  assetIds: string[];
+  fileName: string;
+  overallTemplateId?: string;
+  graphicTemplateId?: string;
+}) {
+  const response = await fetch(apiUrl("/api/export/pptx/rebased"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(text || `Export failed with status ${response.status}`);
+  }
+  return response.blob();
+}
+
+export async function fetchBrandTemplates() {
+  const response = await fetch(apiUrl("/api/templates"));
+  if (!response.ok) throw new Error("Failed to fetch templates");
+  return response.json() as Promise<import("./types").BrandTemplate[]>;
+}
+
+export async function uploadBrandTemplate(file: File, name: string, role: "overall" | "graphic") {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("name", name);
+  body.append("role", role);
+  const response = await fetch(apiUrl("/api/templates/upload"), { method: "POST", body });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(text || `Template upload failed with status ${response.status}`);
+  }
+  return response.json() as Promise<import("./types").BrandTemplate>;
+}
+
+export async function activateBrandTemplate(templateId: string) {
+  const response = await fetch(apiUrl(`/api/templates/${templateId}/activate`), {
+    method: "PATCH"
+  });
+  if (!response.ok) throw new Error("Failed to activate template");
+  return response.json() as Promise<import("./types").BrandTemplate>;
+}
+
+export async function deleteBrandTemplate(templateId: string) {
+  const response = await fetch(apiUrl(`/api/templates/${templateId}`), {
+    method: "DELETE"
+  });
+  if (!response.ok) throw new Error("Failed to delete template");
+}

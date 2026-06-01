@@ -6,6 +6,7 @@ from app.services.ai import AiProvider, get_ai_provider
 from app.services.catalog import CatalogService
 from app.services.composition import SlideCompositionEngine
 from app.services.rfp import RfpIntelligenceService
+from app.services.template_management import TemplateManagementService
 
 
 def get_catalog_service(
@@ -25,3 +26,6 @@ def get_rfp_service(
 ) -> RfpIntelligenceService:
     return RfpIntelligenceService(db=db, ai_provider=ai_provider)
 
+
+def get_template_service(db: Session = Depends(get_db)) -> TemplateManagementService:
+    return TemplateManagementService(db=db)
