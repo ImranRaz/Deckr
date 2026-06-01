@@ -148,6 +148,7 @@ class TemplateRebaseEngine:
         with ZipFile(str(overall_template_path), "r") as tzip:
             self._init_from_template(tzip, registry)
             blank_layout_rel_path = self._find_blank_layout_rel_path(tzip)
+            self._template_cx, self._template_cy = self._get_source_dimensions(tzip)
 
         deck_zips: dict[str, ZipFile] = {}
         try:
@@ -238,6 +239,56 @@ class TemplateRebaseEngine:
 
         return "overall"
 
+    def _get_source_dimensions(self, source_zip: ZipFile) -> tuple[int, int]:
+        """Get slide dimensions from source deck's presentation.xml."""
+        pres_path = "ppt/presentation.xml"
+        if pres_path not in source_zip.namelist():
+            return 12192000, 6858000
+        pres_xml = source_zip.read(pres_path).decode("utf-8")
+        size_match = re.search(r"<p:sldSz\s+([^>]*)/?>" , pres_xml)
+        if size_match:
+            attrs = size_match.group(1)
+            cx = re.search(r'cx="(\d+)"', attrs)
+            cy = re.search(r'cy="(\d+)"', attrs)
+            if cx and cy:
+                return int(cx.group(1)), int(cy.group(1))
+        return 12192000, 6858000
+
+    def _scale_shapes(
+        self, shapes_xml: str, source_cx: int, source_cy: int, target_cx: int, target_cy: int
+    ) -> str:
+        """Scale shape positions and sizes uniformly, preserving aspect ratio."""
+        if source_cx == target_cx and source_cy == target_cy:
+            return shapes_xml
+
+        scale = min(target_cx / source_cx, target_cy / source_cy)
+
+        offset_x = int((target_cx - source_cx * scale) / 2)
+        offset_y = int((target_cy - source_cy * scale) / 2)
+
+        shapes_xml = re.sub(
+            r'\b(x)="(\d+)"',
+            lambda m: f'x="{int(int(m.group(2)) * scale) + offset_x}"',
+            shapes_xml,
+        )
+        shapes_xml = re.sub(
+            r'\b(y)="(\d+)"',
+            lambda m: f'y="{int(int(m.group(2)) * scale) + offset_y}"',
+            shapes_xml,
+        )
+        shapes_xml = re.sub(
+            r'\b(cx)="(\d+)"',
+            lambda m: f'cx="{int(int(m.group(2)) * scale)}"',
+            shapes_xml,
+        )
+        shapes_xml = re.sub(
+            r'\b(cy)="(\d+)"',
+            lambda m: f'cy="{int(int(m.group(2)) * scale)}"',
+            shapes_xml,
+        )
+
+        return shapes_xml
+
     def _transplant_slide(
         self,
         source_zip: ZipFile,
@@ -265,6 +316,11 @@ class TemplateRebaseEngine:
         shapes_xml = self._strip_placeholders(shapes_xml)
         shapes_xml = self._remap_rids(shapes_xml, media_remap)
 
+        source_cx, source_cy = self._get_source_dimensions(source_zip)
+        shapes_xml = self._scale_shapes(
+            shapes_xml, source_cx, source_cy, self._template_cx, self._template_cy
+        )
+
         out_slide_num = registry.next_slide_num
         registry.next_slide_num += 1
         out_slide_path = f"ppt/slides/slide{out_slide_num}.xml"
@@ -272,13 +328,6 @@ class TemplateRebaseEngine:
 
         new_slide_xml = self._build_slide_xml(shapes_xml)
         registry.output_files[out_slide_path] = new_slide_xml.encode("utf-8")
-
-        new_rels: list[tuple[str, str, str, str]] = []
-        new_rels.append(("rId1", RT_SLIDE_LAYOUT, layout_rel_path, "Internal"))
-
-        for new_rid, _, target, mode in media_remap.values():
-            if new_rid != "rId1":
-                new_rels.append((new_rid, _, target, mode))
 
         slide_rels_entries: list[tuple[str, str, str, str]] = []
         slide_rels_entries.append(("rId1", RT_SLIDE_LAYOUT, layout_rel_path, "Internal"))
@@ -411,7 +460,19 @@ class TemplateRebaseEngine:
                     for n in tzip.namelist()
                     if re.match(r"ppt/slides/_rels/slide\d+\.xml\.rels", n)
                 ]
-                skip_set = set(existing_slides + existing_slide_rels)
+                existing_notes = [
+                    n
+                    for n in tzip.namelist()
+                    if re.match(r"ppt/notesSlides/notesSlide\d+\.xml", n)
+                ]
+                existing_notes_rels = [
+                    n
+                    for n in tzip.namelist()
+                    if re.match(r"ppt/notesSlides/_rels/notesSlide\d+\.xml\.rels", n)
+                ]
+                skip_set = set(
+                    existing_slides + existing_slide_rels + existing_notes + existing_notes_rels
+                )
 
                 for item in tzip.namelist():
                     if item in skip_set:
@@ -452,6 +513,11 @@ class TemplateRebaseEngine:
             "",
             pres_rels_xml,
         )
+        pres_rels_xml = re.sub(
+            r'<Relationship[^>]*Type="[^"]*relationships/notesSlide"[^>]*/>\s*',
+            "",
+            pres_rels_xml,
+        )
 
         new_rels = "\n".join(
             f'<Relationship Id="{rid}" Type="{rtype}" Target="{target}"/>'
@@ -461,8 +527,22 @@ class TemplateRebaseEngine:
         return pres_rels_xml
 
     def _patch_content_types(self, ct_xml: str, registry: RebaseRegistry) -> str:
-        """Remove old slide overrides, add new ones."""
-        ct_xml = re.sub(r'<Override PartName="/ppt/slides/slide\d+\.xml"[^/]*/>\s*', "", ct_xml)
+        """Remove old slide/notes overrides, add new ones, fix presentation content type."""
+        ct_xml = re.sub(
+            r"<Override[^>]*PartName=\"/ppt/slides/slide\d+\.xml\"[^>]*/>\s*", "", ct_xml
+        )
+        ct_xml = re.sub(
+            r"<Override[^>]*PartName=\"/ppt/notesSlides/notesSlide\d+\.xml\"[^>]*/>\s*",
+            "",
+            ct_xml,
+        )
+
+        ct_xml = re.sub(
+            r"presentationml\.template\.main\+xml",
+            "presentationml.presentation.main+xml",
+            ct_xml,
+        )
+
         new_overrides = "\n".join(registry.content_type_overrides)
         ct_xml = ct_xml.replace("</Types>", f"{new_overrides}\n</Types>")
         return ct_xml

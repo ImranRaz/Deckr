@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from uuid import uuid4
+from zipfile import ZipFile
 
 from fastapi import UploadFile
-from pptx import Presentation
-from pptx.util import Emu
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -106,8 +106,26 @@ class TemplateManagementService:
             other.is_active = False
 
     def _parse_template(self, path: Path) -> tuple[int, int, int]:
-        prs = Presentation(str(path))
-        layout_count = sum(len(master.slide_layouts) for master in prs.slide_masters)
-        width_emu = int(prs.slide_width) if prs.slide_width else Emu(12192000)
-        height_emu = int(prs.slide_height) if prs.slide_height else Emu(6858000)
+        with ZipFile(str(path), "r") as zf:
+            layout_count = sum(
+                1
+                for n in zf.namelist()
+                if re.match(r"ppt/slideLayouts/slideLayout\d+\.xml", n)
+            )
+
+            width_emu = 12192000
+            height_emu = 6858000
+            pres_path = "ppt/presentation.xml"
+            if pres_path in zf.namelist():
+                pres_xml = zf.read(pres_path).decode("utf-8")
+                size_match = re.search(r'<p:sldSz\s+([^>]*)/?>', pres_xml)
+                if size_match:
+                    attrs = size_match.group(1)
+                    cx = re.search(r'cx="(\d+)"', attrs)
+                    cy = re.search(r'cy="(\d+)"', attrs)
+                    if cx:
+                        width_emu = int(cx.group(1))
+                    if cy:
+                        height_emu = int(cy.group(1))
+
         return layout_count, width_emu, height_emu
