@@ -7,6 +7,7 @@ import {
   Boxes,
   FolderKanban,
   Home,
+  Palette,
   Settings,
   ShieldCheck,
   UploadCloud
@@ -33,6 +34,7 @@ const catalogNavigation = [
   { label: "Slide gallery", href: "/catalog", icon: Boxes },
   { label: "Collections", href: "/collections", icon: Archive },
   { label: "Uploads", href: "/uploads", icon: UploadCloud },
+  { label: "Templates", href: "/templates", icon: Palette },
   { label: "Governance", href: "/governance", icon: ShieldCheck }
 ];
 

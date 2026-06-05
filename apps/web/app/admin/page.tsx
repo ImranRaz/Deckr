@@ -1,8 +1,7 @@
 import { Suspense } from "react";
-import { Database, KeyRound, ListTree, ServerCog } from "lucide-react";
+import { Database, ListTree, ServerCog } from "lucide-react";
 
 import { AdminMetadataEditor } from "@/components/admin-metadata-editor";
-import { AdminTemplateManager } from "@/components/admin-template-manager";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 
@@ -45,16 +44,6 @@ export default function AdminPage() {
         description="Review uploaded content as files first, then correct metadata for the slides extracted under each file."
       />
       <div className="space-y-6">
-        <section className="border-b border-border px-4 py-5 sm:px-5">
-          <div className="flex items-center gap-2 mb-4">
-            <KeyRound className="h-4 w-4 text-muted-foreground" />
-            <h2 className="text-sm font-semibold">Brand templates</h2>
-          </div>
-          <p className="mb-4 text-sm text-muted-foreground">
-            Upload PwC brand templates (.potx / .pptx) used by the &ldquo;Export as New&rdquo; feature. One active template per role.
-          </p>
-          <AdminTemplateManager />
-        </section>
         <Suspense
           fallback={
             <div className="border-y border-border px-5 py-12 text-sm text-muted-foreground">Loading metadata editor...</div>
