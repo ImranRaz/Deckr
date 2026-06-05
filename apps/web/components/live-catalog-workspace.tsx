@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import {
   Check,
   FileText,
@@ -51,26 +51,82 @@ const SLIDES_PAGE_SIZE = 30;
 type CatalogViewMode = "gallery" | "compact";
 type CatalogBrowseMode = "slides" | "decks" | "documents";
 
+function parseFiltersFromParams(params: URLSearchParams): ActiveFilters {
+  return {
+    clients: params.get("client")?.split(",").filter(Boolean) ?? [],
+    industries: params.get("industry")?.split(",").filter(Boolean) ?? [],
+    platforms: params.get("platform")?.split(",").filter(Boolean) ?? [],
+    domains: params.get("domain")?.split(",").filter(Boolean) ?? [],
+    taxonomyCategories: params.get("taxonomy")?.split(",").filter(Boolean) ?? [],
+    slideTypes: params.get("slideType")?.split(",").filter(Boolean) ?? [],
+    solutionPlanLayers: params.get("layer")?.split(",").filter(Boolean) ?? [],
+    archetypes: params.get("archetype")?.split(",").filter(Boolean) ?? [],
+    approvalStatus: (params.get("approval") ?? "") as ApprovalStatus | "",
+    needsReview: params.get("review") === "true" ? true : params.get("review") === "false" ? false : null,
+  };
+}
+
+function filtersToParams(filters: ActiveFilters): Record<string, string> {
+  const p: Record<string, string> = {};
+  if (filters.clients.length) p.client = filters.clients.join(",");
+  if (filters.industries.length) p.industry = filters.industries.join(",");
+  if (filters.platforms.length) p.platform = filters.platforms.join(",");
+  if (filters.domains.length) p.domain = filters.domains.join(",");
+  if (filters.taxonomyCategories.length) p.taxonomy = filters.taxonomyCategories.join(",");
+  if (filters.slideTypes.length) p.slideType = filters.slideTypes.join(",");
+  if (filters.solutionPlanLayers.length) p.layer = filters.solutionPlanLayers.join(",");
+  if (filters.archetypes.length) p.archetype = filters.archetypes.join(",");
+  if (filters.approvalStatus) p.approval = filters.approvalStatus;
+  if (filters.needsReview != null) p.review = String(filters.needsReview);
+  return p;
+}
+
 export function LiveCatalogWorkspace() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const basket = useSlideBasket();
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const loadingMoreRef = useRef(false);
   const assetsRef = useRef<SlideAsset[]>([]);
+  const isInitialMount = useRef(true);
 
-  const [browseMode, setBrowseMode] = useState<CatalogBrowseMode>("slides");
+  const [browseMode, setBrowseMode] = useState<CatalogBrowseMode>(
+    (searchParams.get("browse") as CatalogBrowseMode) || "slides"
+  );
   const [catalogs, setCatalogs] = useState<CatalogSummary[]>([]);
   const [assets, setAssets] = useState<SlideAsset[]>([]);
   assetsRef.current = assets;
   const [slideTotal, setSlideTotal] = useState(0);
   const [facets, setFacets] = useState<AssetFacets | null>(null);
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(searchParams.get("q") ?? "");
   const debouncedQuery = useDebouncedValue(query, 400);
-  const [activeFilters, setActiveFilters] = useState<ActiveFilters>(EMPTY_FILTERS);
+  const [activeFilters, setActiveFilters] = useState<ActiveFilters>(
+    () => parseFiltersFromParams(searchParams)
+  );
   const [filterOpen, setFilterOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<CatalogViewMode>("gallery");
+  const [viewMode, setViewMode] = useState<CatalogViewMode>(
+    (searchParams.get("view") as CatalogViewMode) || "gallery"
+  );
   const [gallerySize, setGallerySize] = useState<GalleryTileSize>("large");
+
+  useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    if (browseMode !== "slides") params.set("browse", browseMode);
+    if (viewMode !== "gallery") params.set("view", viewMode);
+    const filterParams = filtersToParams(activeFilters);
+    for (const [k, v] of Object.entries(filterParams)) params.set(k, v);
+
+    const paramString = params.toString();
+    const newUrl = paramString ? `${pathname}?${paramString}` : pathname;
+    router.replace(newUrl, { scroll: false });
+  }, [query, activeFilters, browseMode, viewMode, pathname, router]);
 
   const [knowledgeAssets, setKnowledgeAssets] = useState<KnowledgeAsset[]>([]);
   const [docsTotal, setDocsTotal] = useState(0);
