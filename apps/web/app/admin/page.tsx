@@ -43,7 +43,7 @@ export default function AdminPage() {
         title="Platform configuration"
         description="Review uploaded content as files first, then correct metadata for the slides extracted under each file."
       />
-      <div className="space-y-6">
+      <div>
         <Suspense
           fallback={
             <div className="border-y border-border px-5 py-12 text-sm text-muted-foreground">Loading metadata editor...</div>
