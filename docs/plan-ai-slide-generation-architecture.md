@@ -176,26 +176,82 @@ This is why the upload/catalog/metadata pipeline we've built is the foundation. 
 
 ---
 
-## Open Decisions (for future discussion)
+## MVP Requirements (Updated 2026-06-09)
 
-1. **LLM choice**: Claude Sonnet (faster, cheaper) vs Opus (higher quality) — or configurable per use case
-2. **Retrieval depth**: How many past slides to include as reference per generated slide (token budget tradeoff)
-3. **Human-in-the-loop**: Generate storyboard first for user review, then generate content? Or fully automatic?
-4. **Chart/diagram generation**: Text-only for MVP, or attempt to generate tables/SmartArt from data?
-5. **Iterative refinement**: "Regenerate slide 3 with more detail on pricing" — per-slide regeneration
-6. **Template element usage**: Can we teach the AI about specific icons/graphics in the template and have it place them contextually?
+The following are REQUIRED for the AI generation MVP — without them the output is generic and unimpressive:
+
+### 1. Vector Semantic Search (REQUIRED)
+
+Keyword matching is not enough. "Cloud migration governance" must find slides about "steering committee structure for GWCP transitions" even without exact keyword overlap.
+
+- PostgreSQL + pgvector extension (already in migration 001)
+- Embed `extracted_text` for all SlideAssets and KnowledgeAssets
+- Retrieval at generation time: find 5 most semantically similar past slides per storyboard slot
+- Embedding model: Voyage AI or similar (Anthropic partnership)
+
+### 2. Charts & Diagrams (REQUIRED)
+
+Plain text slides won't demonstrate value. Output must include:
+
+- **Native charts** via python-pptx (bar, column, line, pie, doughnut) — LLM generates structured chart data
+- **Diagram-style layouts** using positioned shapes with connectors (process flows, layered architectures, pyramids)
+- Tables with proper formatting
+
+### 3. Icons & Image Library (REQUIRED)
+
+User will upload PwC icon packs (PNG/SVG). System catalogs them with semantic tags:
+
+- New `IconAsset` model: name, tags, file_path, category
+- LLM specifies which icons to place and where
+- System matches by tag similarity, places at specified position
+- Icons come from PwC brand template resources (already downloaded)
+
+### 4. Claude API Integration
+
+- Using Anthropic Claude API (user's available LLM access)
+- Need standalone API key from console.anthropic.com
+- Claude Sonnet for speed (~$0.16/deck), Opus for quality (~$0.80/deck)
 
 ---
 
-## Implementation Order
+## Revised Implementation Order
 
 ```
-Now:       Template infrastructure + knowledge base (DONE)
-MVP 1B:    Vector embeddings (pgvector) for semantic search
-Phase A:   Template layout catalog extraction
-Phase C:   Claude API provider (real LLM calls)
-Phase D:   Generation pipeline + native composition
-Frontend:  "Generate Deck" UI (prompt + template + options)
+Phase 1:  Claude API Provider                     [1 day]
+Phase 2:  Vector Embeddings + Semantic Search     [2 days]
+Phase 3:  Knowledge Retrieval (vector-powered)    [0.5 day]
+Phase 4:  Slide Generation Pipeline               [2 days]
+Phase 5:  Charts, Diagrams, Icons                 [3 days]
+Phase 6:  API Endpoint                            [0.5 day]
+Phase 7:  Frontend UI                             [1 day]
 ```
 
-**Estimated timeline**: Phase A is ~1 day. Phases B-D together are ~2-3 weeks once AI provider access is available.
+**Total: ~10 days for polished MVP**
+
+---
+
+## What Makes This NOT Generic
+
+| Generic AI | DECKR AI |
+|------------|----------|
+| "Here are 5 phases for cloud migration" | "Based on 8 past PwC Guidewire proposals, here's the proven 4-phase approach" |
+| Generic bullet points | Content drawn from approved, client-tested proposal language |
+| No visuals | Charts with real estimation patterns, PwC-branded icons |
+| Random layout | Uses exact PwC template layouts as designed |
+| No context | Knows the solution plan pyramid, proposal archetype, platform specifics |
+
+---
+
+## What User Needs to Provide
+
+1. **Anthropic API key** (from console.anthropic.com)
+2. **PwC icon pack** (PNG/SVG files with descriptive filenames)
+3. **PostgreSQL** (needed for pgvector — local Docker or switch from SQLite)
+
+---
+
+## Open Decisions
+
+1. **Embedding model**: Voyage AI vs Cohere vs OpenAI embeddings (need to confirm access)
+2. **Human-in-the-loop**: Generate storyboard first for review, then content? Or fully automatic?
+3. **Iterative refinement**: "Regenerate slide 3 with more detail" — per-slide regeneration (post-MVP)

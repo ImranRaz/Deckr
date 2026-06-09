@@ -884,7 +884,7 @@ export function AdminMetadataEditor() {
         <Badge tone={online ? "green" : "amber"}>{online ? "Live" : "Offline"}</Badge>
       </div>
 
-      <div className="relative min-h-[calc(100dvh-13rem)] overflow-hidden">
+      <div className="relative min-h-[calc(100dvh-11.5rem)] overflow-hidden">
         {navDepth === 2 ? (
           <button
             type="button"
@@ -988,7 +988,7 @@ export function AdminMetadataEditor() {
             className={cn(
               "absolute inset-y-0 z-20 flex flex-col bg-background transition-all duration-300 ease-out",
               navDepth === 1 && "inset-x-0 w-full",
-              navDepth === 2 && "left-0 w-[min(300px,34%)] max-w-xs border-r border-border p-4 shadow-lg",
+              navDepth === 2 && "left-0 w-[min(300px,34%)] max-w-xs border-r border-border px-4 pb-4 pt-3 shadow-lg",
               navDepth === 0 && "pointer-events-none translate-x-full opacity-0"
             )}
           >
