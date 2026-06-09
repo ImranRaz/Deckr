@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.services.rendering import RenderProvider
+from app.services.rendering import ProgressCallback, RenderProvider
 
 
 class NullRenderProvider(RenderProvider):
@@ -12,11 +12,23 @@ class NullRenderProvider(RenderProvider):
         raise RuntimeError("NullRenderProvider does not render")
 
     def render_pdf_to_pngs(
-        self, pdf_path: Path, output_dir: Path, *, width: int = 1600
+        self,
+        pdf_path: Path,
+        output_dir: Path,
+        *,
+        width: int = 1600,
+        on_progress: ProgressCallback | None = None,
     ) -> dict[int, Path]:
         raise RuntimeError("NullRenderProvider does not render")
 
-    def render_deck(self, *, deck_path: Path, output_dir: Path, width: int = 1600):
+    def render_deck(
+        self,
+        *,
+        deck_path: Path,
+        output_dir: Path,
+        width: int = 1600,
+        on_progress: ProgressCallback | None = None,
+    ):
         from app.services.rendering import RenderResult
 
         return RenderResult(thumbnails={}, errors=["No render provider configured."])

@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from app.core.config import settings
-from app.services.rendering import RenderProvider
+from app.services.rendering import ProgressCallback, RenderProvider
 
 
 class PowerPointLocalRenderProvider(RenderProvider):
@@ -43,7 +43,12 @@ class PowerPointLocalRenderProvider(RenderProvider):
         return output_pdf
 
     def render_pdf_to_pngs(
-        self, pdf_path: Path, output_dir: Path, *, width: int = 1600
+        self,
+        pdf_path: Path,
+        output_dir: Path,
+        *,
+        width: int = 1600,
+        on_progress: ProgressCallback | None = None,
     ) -> dict[int, Path]:
         swift = shutil.which("swift")
         if swift is None:
@@ -54,23 +59,38 @@ class PowerPointLocalRenderProvider(RenderProvider):
         module_cache.mkdir(parents=True, exist_ok=True)
 
         command = [swift, str(script_path), str(pdf_path), str(output_dir), str(width)]
-        result = subprocess.run(
+
+        rendered: dict[int, Path] = {}
+        count = 0
+
+        proc = subprocess.Popen(
             command,
-            check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=settings.render_timeout,
             env={**os.environ, "CLANG_MODULE_CACHE_PATH": str(module_cache)},
         )
 
-        rendered: dict[int, Path] = {}
-        for line in result.stdout.splitlines():
-            path = Path(line.strip())
-            if not path.name.startswith("slide-") or path.suffix.lower() != ".png":
-                continue
-            try:
-                slide_number = int(path.stem.removeprefix("slide-"))
-            except ValueError:
-                continue
-            rendered[slide_number] = path
+        try:
+            for line in proc.stdout:  # type: ignore[union-attr]
+                path = Path(line.strip())
+                if not path.name.startswith("slide-") or path.suffix.lower() != ".png":
+                    continue
+                try:
+                    slide_number = int(path.stem.removeprefix("slide-"))
+                except ValueError:
+                    continue
+                rendered[slide_number] = path
+                count += 1
+                if on_progress:
+                    on_progress(count, 0)
+
+            proc.wait(timeout=settings.render_timeout)
+            if proc.returncode != 0:
+                stderr = proc.stderr.read() if proc.stderr else ""  # type: ignore[union-attr]
+                raise subprocess.SubprocessError(f"Swift render failed: {stderr}")
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise
+
         return rendered

@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from app.core.config import settings
-from app.services.rendering import RenderProvider
+from app.services.rendering import ProgressCallback, RenderProvider
 
 
 class LibreOfficeRenderProvider(RenderProvider):
@@ -49,7 +49,12 @@ class LibreOfficeRenderProvider(RenderProvider):
         return output_pdf
 
     def render_pdf_to_pngs(
-        self, pdf_path: Path, output_dir: Path, *, width: int = 1600
+        self,
+        pdf_path: Path,
+        output_dir: Path,
+        *,
+        width: int = 1600,
+        on_progress: ProgressCallback | None = None,
     ) -> dict[int, Path]:
         from pdf2image import convert_from_path
 
@@ -64,4 +69,6 @@ class LibreOfficeRenderProvider(RenderProvider):
             out_path = output_dir / f"slide-{i:03d}.png"
             image.save(str(out_path), "PNG")
             thumbnails[i] = out_path
+            if on_progress:
+                on_progress(i, len(images))
         return thumbnails

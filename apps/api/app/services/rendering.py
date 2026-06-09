@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import abc
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.config import settings
+
+ProgressCallback = Callable[[int, int], None]
 
 
 @dataclass(frozen=True)
@@ -24,7 +27,12 @@ class RenderProvider(abc.ABC):
 
     @abc.abstractmethod
     def render_pdf_to_pngs(
-        self, pdf_path: Path, output_dir: Path, *, width: int = 1600
+        self,
+        pdf_path: Path,
+        output_dir: Path,
+        *,
+        width: int = 1600,
+        on_progress: ProgressCallback | None = None,
     ) -> dict[int, Path]: ...
 
     def render_deck(
@@ -33,6 +41,7 @@ class RenderProvider(abc.ABC):
         deck_path: Path,
         output_dir: Path,
         width: int = 1600,
+        on_progress: ProgressCallback | None = None,
     ) -> RenderResult:
         output_dir.mkdir(parents=True, exist_ok=True)
         pdf_path = output_dir / "source.pdf"
@@ -43,7 +52,9 @@ class RenderProvider(abc.ABC):
             return RenderResult(thumbnails={}, errors=[f"PDF export failed: {exc}"])
 
         try:
-            thumbnails = self.render_pdf_to_pngs(pdf_path, output_dir, width=width)
+            thumbnails = self.render_pdf_to_pngs(
+                pdf_path, output_dir, width=width, on_progress=on_progress
+            )
         except Exception as exc:
             return RenderResult(thumbnails={}, errors=[f"PNG rendering failed: {exc}"])
         finally:

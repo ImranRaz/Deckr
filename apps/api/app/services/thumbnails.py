@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.core.config import settings
-from app.services.rendering import RenderProvider, get_render_provider
+from app.services.rendering import ProgressCallback, RenderProvider, get_render_provider
 
 
 class SlideThumbnailService:
@@ -25,6 +25,7 @@ class SlideThumbnailService:
         deck_path: Path,
         deck_id: str,
         expected_slide_count: int,
+        on_progress: ProgressCallback | None = None,
     ) -> tuple[dict[int, str], list[str]]:
         notes: list[str] = []
         if deck_path.suffix.lower() != ".pptx":
@@ -37,6 +38,7 @@ class SlideThumbnailService:
             deck_path=deck_path.resolve(),
             output_dir=output_dir.resolve(),
             width=settings.thumbnail_width,
+            on_progress=on_progress,
         )
 
         if result.errors:

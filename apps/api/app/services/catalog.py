@@ -102,10 +102,22 @@ class CatalogService:
                 message="Rendering slide thumbnails",
             )
 
+        def _on_render_progress(current: int, total: int) -> None:
+            if progress:
+                pct = 20 + int(35 * current / max(slide_count, 1))
+                progress.emit(
+                    "rendering",
+                    current=current,
+                    total=slide_count,
+                    progress=pct,
+                    message=f"Rendering slide {current} of {slide_count}",
+                )
+
         thumbnail_paths, thumbnail_notes = self.thumbnail_service.render_pptx(
             deck_path=storage_path,
             deck_id=source_deck.id,
             expected_slide_count=slide_count,
+            on_progress=_on_render_progress,
         )
         notes.extend(thumbnail_notes)
 
